@@ -5,18 +5,35 @@ Collects Korean news headlines from public RSS feeds, extracts nouns, and finds 
 
 ## Quick start
 
-Needs Docker, Python 3.11/3.12 and [uv](https://docs.astral.sh/uv/).
+Needs only Docker.
 
 ```bash
-cp .env.example .env      # then set a password
-make setup                # install Python deps
-make up                   # start Postgres
-make ingest               # fetch RSS -> clean -> dedupe -> nouns -> Postgres
-make top                  # top 20 keywords
-make dashboard            # http://localhost:8501
+cp .env.example .env      # change the password if you like
+docker compose up         # Postgres + one ingestion run + dashboard
 ```
 
-Only headlines, summaries and links from public RSS feeds are stored. No full-text scraping.
+Open http://localhost:8501. The first build takes ~2 minutes.
+
+What runs:
+
+| Service     | What it does                                        |
+|-------------|-----------------------------------------------------|
+| `postgres`  | Stores articles and keywords (data kept in a volume) |
+| `ingest`    | Fetches all feeds once, then exits                   |
+| `dashboard` | Streamlit app on port 8501                           |
+
+### Local development (optional)
+
+Needs Python 3.11/3.12 and [uv](https://docs.astral.sh/uv/).
+
+```bash
+make setup        # install deps into .venv
+make db           # start only Postgres
+make ingest       # run ingestion on your machine
+make dashboard    # run Streamlit on your machine
+make test lint    # tests and linter
+make top          # top 20 keywords in SQL
+```
 
 ## Trend score
 

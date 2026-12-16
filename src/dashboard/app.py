@@ -115,6 +115,15 @@ def sidebar() -> tuple[str, int, float]:
 def header() -> None:
     st.title("📰 Korean News Trends")
     ov = load_overview()
+    if ov["articles"] == 0:
+        # Fresh install: the ingest job may still be fetching. Don't cache the empty
+        # result, so a reload a moment later shows data.
+        st.cache_data.clear()
+        st.info(
+            "No articles yet. The first ingestion run is probably still fetching feeds. "
+            "Reload this page in a minute."
+        )
+        st.stop()
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Articles stored", f"{ov['articles']:,}")
     c2.metric("Published in last 24h", f"{ov['last_24h']:,}")
@@ -177,7 +186,9 @@ def top_tab(window: str, min_count: int, smoothing: float) -> None:
                 "now": st.column_config.NumberColumn(help="Articles in the current window"),
                 "usual": st.column_config.NumberColumn(help="Average per previous window"),
                 "score": st.column_config.ProgressColumn(
-                    min_value=0, max_value=float(trend_df["score"].max() or 1), format="%.2f"
+                    min_value=0,
+                    max_value=1.0 if trend_df.empty else float(trend_df["score"].max()),
+                    format="%.2f",
                 ),
             },
         )

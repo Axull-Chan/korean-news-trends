@@ -1,3 +1,18 @@
+# Fresh start:  cp .env.example .env && docker compose up
+# Dashboard:    http://localhost:8501
+
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    # Inside the compose network Postgres is reached by its service name,
+    # not localhost (localhost in a container means the container itself).
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+  depends_on:
+    postgres:
+      condition: service_healthy
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -18,6 +33,30 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # One-shot: fetch feeds once at startup so a fresh install has data.
+  # (Phase 4 hands the every-10-minutes schedule to Airflow.)
+  ingest:
+    <<: *app
+    command: ["news-ingest"]
+    restart: "no"
+
+  dashboard:
+    <<: *app
+    command:
+      ["streamlit", "run", "src/dashboard/app.py",
+       "--server.address=0.0.0.0", "--server.port=8501"]
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-8501}:8501"
+    healthcheck:
+      # The slim image has no curl, so use Python to hit Streamlit's health endpoint
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
 
 volumes:
   pgdata:

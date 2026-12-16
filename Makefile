@@ -1,18 +1,28 @@
-.PHONY: setup up down ingest top counts dashboard test lint fmt psql
+.PHONY: setup up db down logs ingest ingest-docker top counts dashboard test lint fmt psql
 
 PSQL = docker compose exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
 setup:            ## install Python deps into .venv
 	uv sync
 
-up:               ## start Postgres and wait until it is healthy
+up:               ## build and start everything (Postgres, one-off ingest, dashboard)
+	docker compose up -d --build --wait postgres dashboard
+	docker compose run --rm ingest
+
+db:               ## start only Postgres (for running Python on your machine)
 	docker compose up -d --wait postgres
+
+logs:
+	docker compose logs -f --tail=50
 
 down:             ## stop containers (data volume is kept)
 	docker compose down
 
-ingest:           ## fetch RSS -> clean -> dedupe -> nouns -> Postgres
+ingest:           ## run ingestion on your machine (needs `make db`)
 	uv run news-ingest
+
+ingest-docker:    ## run ingestion in a container
+	docker compose run --rm ingest
 
 top:              ## top 20 keywords
 	$(PSQL) < sql/queries/top_keywords.sql
