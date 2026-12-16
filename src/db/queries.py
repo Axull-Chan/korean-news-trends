@@ -1,0 +1,87 @@
+"""Read-only queries used by the dashboard."""
+
+from collections import defaultdict
+from datetime import datetime
+
+from psycopg.rows import dict_row
+
+from db.connection import connect
+
+# Articles per keyword in consecutive windows going back from now.
+# bucket 0 = (now - window, now], bucket 1 = the window before that, ...
+WINDOW_COUNTS = """
+SELECT k.keyword,
+       floor(extract(epoch FROM (now() - a.published_at)) / %(secs)s)::int AS bucket,
+       count(*) AS n
+FROM article_keywords k
+JOIN articles a ON a.id = k.article_id
+WHERE a.published_at >  now() - make_interval(secs => %(secs)s * (%(n_prev)s + 1))
+  AND a.published_at <= now()
+GROUP BY 1, 2
+"""
+
+KEYWORD_HOURLY = """
+SELECT hour, article_count
+FROM keyword_hourly_counts
+WHERE keyword = %(kw)s AND hour >= date_trunc('hour', %(since)s::timestamptz)
+ORDER BY hour
+"""
+
+KEYWORD_ARTICLES = """
+SELECT a.published_at, a.source, a.title, a.url
+FROM articles a
+JOIN article_keywords k ON k.article_id = a.id
+WHERE k.keyword = %(kw)s AND a.published_at >= %(since)s
+ORDER BY a.published_at DESC
+LIMIT %(limit)s
+"""
+
+KEYWORD_SUGGESTIONS = """
+SELECT keyword, count(*) AS articles
+FROM article_keywords
+WHERE keyword ILIKE %(pattern)s ESCAPE '\\'
+GROUP BY keyword
+ORDER BY articles DESC, keyword
+LIMIT %(limit)s
+"""
+
+OVERVIEW = """
+SELECT count(*)                       AS articles,
+       count(DISTINCT source)         AS sources,
+       max(fetched_at)                AS last_fetch,
+       count(*) FILTER (WHERE published_at > now() - interval '24 hours') AS last_24h
+FROM articles
+"""
+
+
+def window_counts(window_seconds: int, n_previous: int) -> dict[str, dict[int, int]]:
+    """{keyword: {bucket: count}} — the input rank_trends() expects."""
+    out: dict[str, dict[int, int]] = defaultdict(dict)
+    with connect() as conn:
+        rows = conn.execute(WINDOW_COUNTS, {"secs": window_seconds, "n_prev": n_previous})
+        for keyword, bucket, n in rows:
+            out[keyword][bucket] = n
+    return dict(out)
+
+
+def keyword_hourly(keyword: str, since: datetime) -> list[dict]:
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(KEYWORD_HOURLY, {"kw": keyword, "since": since}).fetchall()
+
+
+def keyword_articles(keyword: str, since: datetime, limit: int = 100) -> list[dict]:
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        params = {"kw": keyword, "since": since, "limit": limit}
+        return cur.execute(KEYWORD_ARTICLES, params).fetchall()
+
+
+def keyword_suggestions(text: str, limit: int = 10) -> list[dict]:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        params = {"pattern": f"%{escaped}%", "limit": limit}
+        return cur.execute(KEYWORD_SUGGESTIONS, params).fetchall()
+
+
+def overview() -> dict:
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(OVERVIEW).fetchone()

@@ -11,7 +11,7 @@ from db.connection import apply_schema, connect
 from db.repository import save_articles
 from ingest.feeds import FEEDS
 from ingest.fetch import fetch_all
-from process.clean import clean_article, dedupe_by_url
+from process.clean import clean_article, dedupe_by_summary, dedupe_by_url
 from process.keywords import extract_keywords
 
 log = logging.getLogger("ingest")
@@ -22,7 +22,7 @@ def run() -> dict:
     raw, errors = fetch_all(FEEDS)
 
     cleaned = [a for r in raw if (a := clean_article(r, fetched_at)) is not None]
-    unique = dedupe_by_url(cleaned)
+    unique = dedupe_by_summary(dedupe_by_url(cleaned))
     for a in unique:
         a.keywords = extract_keywords(f"{a.title} {a.summary or ''}")
 

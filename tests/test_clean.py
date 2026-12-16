@@ -47,3 +47,28 @@ def test_strip_byline_removes_dateline_and_reporter():
     assert strip_byline("[OSEN=아산, 이대선 기자] 16일 경기가") == "16일 경기가"
     assert strip_byline("(서울=연합뉴스) 16일 금리가") == "16일 금리가"
     assert strip_byline("평범한 (괄호) 문장") == "평범한 (괄호) 문장"
+
+
+def test_photo_posts_are_dropped():
+    for title in ["[사진]최윤아 감독,'승리하자'", "[포토] 경기 장면", "【화보】 무대"]:
+        assert clean_article(RawArticle("chosun", title, None, "https://e.kr/p", None), NOW) is None
+    assert clean_article(RawArticle("s", "사진전 개막", None, "https://e.kr/q", None), NOW)
+
+
+def test_dedupe_by_summary_same_source_long_text_only():
+    from process.clean import dedupe_by_summary
+
+    long = "가" * 60
+
+    def mk(src, url, summary):
+        return clean_article(RawArticle(src, "t", summary, url, None), NOW)
+
+    articles = [
+        mk("chosun", "https://e.kr/1", long),
+        mk("chosun", "https://e.kr/2", long),  # same source + same long summary -> dropped
+        mk("donga", "https://e.kr/3", long),  # other source -> kept
+        mk("chosun", "https://e.kr/4", "짧은 요약"),
+        mk("chosun", "https://e.kr/5", "짧은 요약"),  # short summaries can repeat by chance
+    ]
+    kept = [a.url for a in dedupe_by_summary(articles)]
+    assert kept == ["https://e.kr/1", "https://e.kr/3", "https://e.kr/4", "https://e.kr/5"]

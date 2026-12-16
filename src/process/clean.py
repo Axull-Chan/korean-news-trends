@@ -16,6 +16,10 @@ _WS_RE = re.compile(r"\s+")
 # or "[OSEN=아산, 이대선 기자] ...". They are not about the topic, so drop them.
 _DATELINE_RE = re.compile(r"^\s*[(\[][^)\]]{0,40}=[^)\]]{0,40}[)\]]\s*")
 _BYLINE_RE = re.compile(r"^\s*(?:[가-힣]{2,4}\s+){1,4}(?:기자|특파원)\s*=\s*")
+# Photo-only posts ("[사진] ...") reuse one caption across many items: not news stories
+_PHOTO_TITLE_RE = re.compile(r"^\s*[\[【](사진|포토|화보)[\]】]")
+# Only treat summaries this long as "the same text"; short ones repeat by chance
+MIN_DEDUPE_SUMMARY_CHARS = 50
 # Query parameters that only track clicks and do not identify the article
 _TRACKING_PARAMS = re.compile(r"^(utm_\w+|fbclid|gclid|ref|from)$", re.IGNORECASE)
 
@@ -64,7 +68,7 @@ def clean_title(title: str, source: str) -> str:
 
 def clean_article(raw: RawArticle, fetched_at: datetime) -> Article | None:
     title = clean_title(raw.title, raw.source)
-    if not title:
+    if not title or _PHOTO_TITLE_RE.match(title):
         return None
     summary = strip_byline(clean_text(raw.summary))[:MAX_SUMMARY_CHARS] or None
     return Article(
@@ -82,3 +86,20 @@ def dedupe_by_url(articles: list[Article]) -> list[Article]:
     for a in articles:
         seen.setdefault(a.url, a)
     return list(seen.values())
+
+
+def dedupe_by_summary(articles: list[Article]) -> list[Article]:
+    """Drop articles whose long summary is word-for-word one already kept from the same source.
+
+    Catches the same story re-posted under a new URL, so it is not counted twice.
+    """
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for a in articles:
+        if a.summary and len(a.summary) >= MIN_DEDUPE_SUMMARY_CHARS:
+            key = (a.source, a.summary)
+            if key in seen:
+                continue
+            seen.add(key)
+        out.append(a)
+    return out

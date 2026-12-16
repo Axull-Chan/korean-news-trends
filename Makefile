@@ -1,4 +1,4 @@
-.PHONY: setup up down ingest top counts test lint fmt psql
+.PHONY: setup up down ingest top counts dashboard test lint fmt psql
 
 PSQL = docker compose exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
@@ -32,3 +32,6 @@ lint:
 
 fmt:
 	uv run ruff check --fix . && uv run ruff format .
+
+dashboard:        ## Streamlit dashboard on http://localhost:8501
+	uv run streamlit run src/dashboard/app.py
