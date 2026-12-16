@@ -1,0 +1,71 @@
+"""Download RSS feeds and turn entries into RawArticle objects."""
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+import feedparser
+import httpx
+
+from ingest.feeds import Feed
+
+log = logging.getLogger(__name__)
+
+USER_AGENT = "korean-news-trends/0.1 (RSS reader; headlines only)"
+TIMEOUT_SECONDS = 15
+
+
+@dataclass
+class RawArticle:
+    source: str
+    title: str
+    summary: str | None
+    url: str
+    published_at: datetime | None
+
+
+def _entry_time(entry) -> datetime | None:
+    # feedparser gives time.struct_time already converted to UTC
+    t = entry.get("published_parsed") or entry.get("updated_parsed")
+    return datetime(*t[:6], tzinfo=UTC) if t else None
+
+
+def parse_feed(feed: Feed, content: bytes) -> list[RawArticle]:
+    parsed = feedparser.parse(content)
+    out = []
+    for e in parsed.entries:
+        if not e.get("link") or not e.get("title"):
+            continue
+        out.append(
+            RawArticle(
+                source=feed.source,
+                title=e.title,
+                summary=e.get("summary") if feed.use_summary else None,
+                url=e.link,
+                published_at=_entry_time(e),
+            )
+        )
+    return out
+
+
+def fetch_feed(feed: Feed, client: httpx.Client) -> list[RawArticle]:
+    resp = client.get(feed.url)
+    resp.raise_for_status()
+    return parse_feed(feed, resp.content)
+
+
+def fetch_all(feeds: list[Feed]) -> tuple[list[RawArticle], dict[str, str]]:
+    """Fetch every feed. A failing feed is logged and skipped, never fatal."""
+    articles: list[RawArticle] = []
+    errors: dict[str, str] = {}
+    headers = {"User-Agent": USER_AGENT}
+    with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True, headers=headers) as client:
+        for feed in feeds:
+            try:
+                items = fetch_feed(feed, client)
+                log.info("%-12s %3d entries  %s", feed.source, len(items), feed.url)
+                articles.extend(items)
+            except Exception as exc:  # one bad feed must not stop the rest
+                log.warning("feed failed: %s (%s: %s)", feed.url, type(exc).__name__, exc)
+                errors[feed.url] = f"{type(exc).__name__}: {exc}"
+    return articles, errors

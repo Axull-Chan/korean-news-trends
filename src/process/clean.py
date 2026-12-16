@@ -1,0 +1,84 @@
+"""Text and URL cleaning, plus dedupe."""
+
+import html
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from ingest.fetch import RawArticle
+
+MAX_SUMMARY_CHARS = 1000
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+# Datelines/bylines at the start of a summary, e.g. "(서울=연합뉴스) 홍길동 기자 = ..."
+# or "[OSEN=아산, 이대선 기자] ...". They are not about the topic, so drop them.
+_DATELINE_RE = re.compile(r"^\s*[(\[][^)\]]{0,40}=[^)\]]{0,40}[)\]]\s*")
+_BYLINE_RE = re.compile(r"^\s*(?:[가-힣]{2,4}\s+){1,4}(?:기자|특파원)\s*=\s*")
+# Query parameters that only track clicks and do not identify the article
+_TRACKING_PARAMS = re.compile(r"^(utm_\w+|fbclid|gclid|ref|from)$", re.IGNORECASE)
+
+
+@dataclass
+class Article:
+    source: str
+    title: str
+    summary: str | None
+    url: str
+    published_at: datetime
+    keywords: list[str] = field(default_factory=list)
+
+
+def clean_text(text: str | None) -> str:
+    """Strip HTML tags and entities, collapse whitespace."""
+    if not text:
+        return ""
+    text = _TAG_RE.sub(" ", text)
+    text = html.unescape(text)
+    text = text.replace("\xa0", " ")
+    return _WS_RE.sub(" ", text).strip()
+
+
+def strip_byline(text: str) -> str:
+    text = _DATELINE_RE.sub("", text, count=1)
+    return _BYLINE_RE.sub("", text, count=1)
+
+
+def normalize_url(url: str) -> str:
+    """Make one canonical form per article so the same story is not stored twice."""
+    parts = urlsplit(url.strip())
+    query = [(k, v) for k, v in parse_qsl(parts.query) if not _TRACKING_PARAMS.match(k)]
+    path = parts.path.rstrip("/") or "/"
+    return urlunsplit(
+        (parts.scheme.lower(), parts.netloc.lower(), path, urlencode(sorted(query)), "")
+    )
+
+
+def clean_title(title: str, source: str) -> str:
+    title = clean_text(title)
+    if source == "google_news" and " - " in title:
+        title = title.rsplit(" - ", 1)[0]  # drop " - 언론사" suffix
+    return title
+
+
+def clean_article(raw: RawArticle, fetched_at: datetime) -> Article | None:
+    title = clean_title(raw.title, raw.source)
+    if not title:
+        return None
+    summary = strip_byline(clean_text(raw.summary))[:MAX_SUMMARY_CHARS] or None
+    return Article(
+        source=raw.source,
+        title=title,
+        summary=summary,
+        url=normalize_url(raw.url),
+        published_at=raw.published_at or fetched_at,
+    )
+
+
+def dedupe_by_url(articles: list[Article]) -> list[Article]:
+    """Keep the first article for each URL (feeds overlap, e.g. Yonhap all + sections)."""
+    seen: dict[str, Article] = {}
+    for a in articles:
+        seen.setdefault(a.url, a)
+    return list(seen.values())
