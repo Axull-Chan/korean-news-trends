@@ -37,6 +37,12 @@ ORDER BY a.published_at DESC
 LIMIT %(limit)s
 """
 
+HEADLINES = """
+SELECT id, published_at, source, title, url
+FROM articles
+WHERE published_at > %(since)s AND published_at <= now()
+"""
+
 KEYWORD_SUGGESTIONS = """
 SELECT keyword, count(*) AS articles
 FROM article_keywords
@@ -74,6 +80,12 @@ def keyword_articles(keyword: str, since: datetime, limit: int = 100) -> list[di
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         params = {"kw": keyword, "since": since, "limit": limit}
         return cur.execute(KEYWORD_ARTICLES, params).fetchall()
+
+
+def headlines(since: datetime) -> list[dict]:
+    """All articles published since `since`, for grouping into stories."""
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(HEADLINES, {"since": since}).fetchall()
 
 
 def keyword_suggestions(text: str, limit: int = 10) -> list[dict]:

@@ -9,6 +9,7 @@ dependencies = [
     "feedparser==6.0.14",
     "httpx==0.29.0",
     "kiwipiepy==0.26.0",
+    "networkx>=3.4",
     "psycopg[binary]==3.3.10",
     "python-dotenv==1.2.4",
 ]

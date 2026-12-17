@@ -77,8 +77,8 @@ together without a space are kept as one compound (인공지능, not 인공 + �
 It writes to Postgres and only then marks the messages as read in Kafka.
 
 **Dashboard.** "Top & trending" ranks keywords by count and by trend score for the last 1 h,
-24 h or 7 d; click a keyword to see its articles. "Keyword search" shows one keyword per hour
-over time. The sidebar's **Pipeline health** panel shows messages waiting in Kafka, the last
+24 h or 7 d; click a keyword to see its articles. "Stories" groups articles about the same
+news event (see below). "Keyword search" shows one keyword per hour over time. The sidebar's **Pipeline health** panel shows messages waiting in Kafka, the last
 batch time and the DLQ size; it turns red if the consumer has been silent for 2 minutes.
 It also turns yellow when a source stops producing new articles for much longer than its
 usual rate explains (silence long enough to expect ≥ 6 articles), e.g. a feed stuck on the
@@ -94,6 +94,27 @@ score = (articles in current window + smoothing) / (average of previous N window
 that goes from 0 to 1 mention from looking infinitely "hot", and a minimum count hides noise.
 Windows: 1h vs. previous 24h, 24h vs. previous 7 days, 7d vs. previous 4 weeks. Until enough
 history exists, the dashboard says so: baselines are near 0 and the score mostly follows the count.
+
+### Stories
+
+One event is reported by many outlets under different wordings, and its keywords are spread
+over several rows of the keyword lists. The Stories tab groups the articles instead
+(`src/process/stories.py`):
+
+1. Keywords are taken from **headlines only**. Headlines name the event; summaries add
+   filler words, and daily roundups mention every topic at once.
+2. Two articles are linked when their headlines share **at least two uncommon words**
+   (평택 + 창고). One shared word is not enough: 돌파 alone would join a film's box office
+   with parental-leave statistics. Rarer words count more, and words in over 6% of the
+   window's headlines don't link anything.
+3. Each linked group of more than 6 articles is split into separate events with community
+   detection (Louvain, networkx), so one article that mentions two events doesn't merge them.
+4. A story needs 3+ articles from 2+ outlets. Its headline is the article with the most of
+   the story's keywords.
+
+The thresholds were picked by reading every headline of the top stories on real data: on
+2026-12-17, the top 15 stories of the last 24 h held 105 articles, of which 3 did not belong.
+Grouping takes ~0.05 s; keyword extraction of the headlines up to ~1 s (cached 60 s).
 
 ## Design decisions
 
@@ -215,6 +236,10 @@ Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, produce
   and 탄핵소추안 rather than counted under one word. Summaries that lack spaces can glue
   unrelated nouns together (rare, so they never reach the trend lists). Stopwords are a
   hand-made list, and new slang may be missed.
+- **Stories are approximate**: a few articles join the wrong story through a common pair of
+  words, two closely related reports can merge (반도체 호황 and 건설업 매출 감소, from the
+  same statistics release), and a long-running topic appears as several stories, one per
+  development (헌재 평의, 대리인단, 전체판사회의 ...), not one "탄핵" story.
 - **Backups stay on this computer.** They protect against Docker mishaps, not against losing
   the Mac; Time Machine or copying `./backups` elsewhere covers that.
 - **RSS gives only recent items**: there is no history from before the first run.

@@ -10,6 +10,8 @@ import streamlit as st
 
 from dashboard.health import newest_backup, pipeline_health, stale_sources
 from db import queries
+from process.keywords import extract_keywords
+from process.stories import group_stories
 from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
 
 KST = "Asia/Seoul"
@@ -59,6 +61,27 @@ def load_hourly(keyword: str, since: datetime) -> pd.DataFrame:
     # hours with no mentions are 0, not missing, so the line drops to the floor
     series = counts.reindex(hours, fill_value=0)
     return pd.DataFrame({"hour": series.index.tz_convert(KST), "articles": series.values})
+
+
+@st.cache_data(ttl=CACHE_SECONDS)
+def load_stories(window_seconds: int, limit: int = 15) -> list[dict]:
+    since = datetime.now(UTC) - timedelta(seconds=window_seconds)
+    rows = queries.headlines(since)
+    # stories are grouped on HEADLINE keywords (see process/stories.py for why)
+    found = group_stories(
+        {r["id"]: set(extract_keywords(r["title"])) for r in rows},
+        {r["id"]: r["source"] for r in rows},
+        limit=limit,
+    )
+    by_id = {r["id"]: r for r in rows}
+    out = []
+    for s in found:
+        df = pd.DataFrame(
+            [by_id[a] for a in s.article_ids], columns=["published_at", "source", "title", "url"]
+        )
+        df["published_at"] = df["published_at"].dt.tz_convert(KST)
+        out.append({"keywords": s.keywords, "sources": s.sources, "articles": df})
+    return out
 
 
 @st.cache_data(ttl=15)
@@ -255,6 +278,41 @@ def top_tab(window: str, min_count: int, smoothing: float) -> None:
     articles_table(keyword, since)
 
 
+def stories_tab(window: str) -> None:
+    length, _ = WINDOWS[window]
+    stories = load_stories(int(length.total_seconds()))
+    st.caption(
+        f"News events of the last {window}: articles from at least two outlets whose "
+        "headlines share two or more uncommon words. Biggest first; the headline shown is "
+        "the most typical one."
+    )
+    if not stories:
+        st.write("No story covered by several outlets in this window yet.")
+        return
+    for i, s in enumerate(stories):
+        df = s["articles"]
+        newest = df["published_at"].max().strftime("%m-%d %H:%M")
+        with st.expander(
+            f"**{df['title'].iloc[0]}**  \n{len(df)} articles · {s['sources']} sources · "
+            f"latest {newest} KST",
+            expanded=i == 0,
+        ):
+            st.caption("Keywords: " + " · ".join(s["keywords"][:10]))
+            st.dataframe(
+                df.sort_values("published_at", ascending=False),
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "published_at": st.column_config.DatetimeColumn(
+                        "Published (KST)", format="MM-DD HH:mm"
+                    ),
+                    "source": "Source",
+                    "title": st.column_config.TextColumn("Title", width="large"),
+                    "url": st.column_config.LinkColumn("Link", display_text="open ↗"),
+                },
+            )
+
+
 def search_tab() -> None:
     text = st.text_input("Search a keyword", placeholder="예: 탄핵, 반도체, AI").strip()
     if not text:
@@ -300,9 +358,11 @@ def search_tab() -> None:
 
 window, min_count, smoothing = sidebar()
 header()
-tab_top, tab_search = st.tabs(["Top & trending", "Keyword search"])
+tab_top, tab_stories, tab_search = st.tabs(["Top & trending", "Stories", "Keyword search"])
 with tab_top:
     top_tab(window, min_count, smoothing)
+with tab_stories:
+    stories_tab(window)
 with tab_search:
     search_tab()
 st.caption(
