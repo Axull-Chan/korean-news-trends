@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 import psycopg
-from confluent_kafka import Consumer, KafkaException, Producer
+from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
 
 from db.connection import apply_schema, connect
 from db.repository import save_articles, save_pipeline_status
@@ -87,11 +87,11 @@ def process_messages(
     return result
 
 
-def send_to_dlq(producer: Producer, dead: list[tuple[object, str]]) -> None:
+def send_to_dlq(producer: Producer, dead: list[tuple[object, str]], topic: str = DLQ_TOPIC) -> None:
     for msg, error in dead:
         log.error("-> DLQ: %s[%d]@%d %s", msg.topic(), msg.partition(), msg.offset(), error)
         producer.produce(
-            DLQ_TOPIC,
+            topic,
             key=msg.key(),
             value=msg.value(),
             headers={
@@ -109,8 +109,9 @@ def send_to_dlq(producer: Producer, dead: list[tuple[object, str]]) -> None:
 class Store:
     """One Postgres connection, reopened after it breaks."""
 
-    def __init__(self) -> None:
+    def __init__(self, group_id: str = GROUP_ID) -> None:
         self.conn: psycopg.Connection | None = None
+        self.group_id = group_id
 
     def _connection(self) -> psycopg.Connection:
         if self.conn is None or self.conn.closed or self.conn.broken:
@@ -123,7 +124,7 @@ class Store:
         return save_articles(self._connection(), articles)
 
     def save_status(self, **status) -> None:
-        save_pipeline_status(self._connection(), GROUP_ID, **status)
+        save_pipeline_status(self._connection(), self.group_id, **status)
 
     def close(self) -> None:
         if self.conn is not None and not self.conn.closed:
@@ -169,11 +170,24 @@ def consumer_lag(consumer: Consumer) -> int | None:
         return None
 
 
-def make_consumer() -> Consumer:
+def dlq_size(consumer: Consumer, topic: str = DLQ_TOPIC) -> int | None:
+    """Messages currently kept in the DLQ (7-day retention), read from Kafka itself.
+
+    Survives consumer restarts, unlike a counter kept in memory.
+    """
+    try:
+        low, high = consumer.get_watermark_offsets(TopicPartition(topic, 0), timeout=5)
+        return high - low
+    except KafkaException as exc:
+        log.warning("could not read DLQ size: %s", exc)
+        return None
+
+
+def make_consumer(group_id: str = GROUP_ID) -> Consumer:
     return Consumer(
         {
             "bootstrap.servers": bootstrap_servers(),
-            "group.id": GROUP_ID,
+            "group.id": group_id,
             "auto.offset.reset": "earliest",  # first start: read everything still in Kafka
             "enable.auto.commit": False,  # we commit after Postgres has the data
             # If Postgres is down longer than this, Kafka assumes we died and we rejoin
@@ -183,23 +197,28 @@ def make_consumer() -> Consumer:
     )
 
 
-def run(stop: threading.Event) -> None:
-    consumer = make_consumer()
+def run(
+    stop: threading.Event,
+    topic: str = RAW_TOPIC,
+    dlq_topic: str = DLQ_TOPIC,
+    group_id: str = GROUP_ID,
+) -> None:
+    consumer = make_consumer(group_id)
     dlq = Producer({"bootstrap.servers": bootstrap_servers(), "acks": "all"})
-    store = Store()
-    totals = {"processed_total": 0, "inserted_total": 0, "dlq_total": 0}
+    store = Store(group_id)
+    totals = {"processed_total": 0, "inserted_total": 0}
     last_message_at = None
     last_status = 0.0
 
-    consumer.subscribe([RAW_TOPIC])
-    log.info("consuming %s as group %s", RAW_TOPIC, GROUP_ID)
+    consumer.subscribe([topic])
+    log.info("consuming %s as group %s", topic, group_id)
     try:
         while not stop.is_set():
             msgs = consumer.consume(BATCH_SIZE, BATCH_WAIT_SECONDS)
             heartbeat()
             if msgs:
                 result = process_messages(msgs)
-                send_to_dlq(dlq, result.dead)
+                send_to_dlq(dlq, result.dead, dlq_topic)
                 inserted = retry_db(lambda r=result: store.save(r.articles), stop, store)
                 try:
                     consumer.commit(asynchronous=False)
@@ -208,7 +227,6 @@ def run(stop: threading.Event) -> None:
                     log.warning("offset commit failed: %s", exc)
                 totals["processed_total"] += result.received
                 totals["inserted_total"] += inserted
-                totals["dlq_total"] += len(result.dead)
                 last_message_at = datetime.now().astimezone()
                 log.info(
                     "batch: %d messages, %d articles, %d new, %d to DLQ",
@@ -219,7 +237,12 @@ def run(stop: threading.Event) -> None:
                 )
 
             if msgs or time.monotonic() - last_status > STATUS_EVERY_SECONDS:
-                status = dict(totals, lag=consumer_lag(consumer), last_message_at=last_message_at)
+                status = dict(
+                    totals,
+                    lag=consumer_lag(consumer),
+                    dlq_total=dlq_size(consumer, dlq_topic),
+                    last_message_at=last_message_at,
+                )
                 try:
                     store.save_status(**status)
                 except (psycopg.OperationalError, psycopg.InterfaceError) as exc:

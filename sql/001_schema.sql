@@ -42,5 +42,7 @@ CREATE TABLE IF NOT EXISTS pipeline_status (
     lag             BIGINT,               -- messages waiting in Kafka (NULL = unknown)
     processed_total BIGINT NOT NULL,      -- since the consumer last started
     inserted_total  BIGINT NOT NULL,
-    dlq_total       BIGINT NOT NULL
+    dlq_total       BIGINT                -- messages in the DLQ topic now (NULL = unknown)
 );
+-- Tables created before dlq_total became nullable
+ALTER TABLE pipeline_status ALTER COLUMN dlq_total DROP NOT NULL;

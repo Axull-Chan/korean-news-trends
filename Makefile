@@ -1,13 +1,15 @@
-.PHONY: setup up db down logs ingest ingest-direct consume dlq ingest-docker top counts dashboard test lint fmt psql
+.PHONY: init integration setup up db down logs ingest ingest-direct consume dlq ingest-docker top counts dashboard test lint fmt psql
 
 PSQL = docker compose exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+init:             ## create .env with random passwords (never overwrites an existing one)
+	python3 scripts/init_env.py
 
 setup:            ## install Python deps into .venv
 	uv sync
 
-up:               ## build and start everything (Postgres, one-off ingest, dashboard)
-	docker compose up -d --build --wait postgres dashboard
-	docker compose run --rm ingest
+up:               ## build and start everything; Airflow fetches every 10 minutes
+	docker compose up -d --build
 
 db:               ## start only Postgres (for running Python on your machine)
 	docker compose up -d --wait postgres
@@ -46,6 +48,9 @@ psql:             ## interactive SQL shell
 
 test:
 	uv run pytest -q
+
+integration:      ## end-to-end test against the running stack's Kafka and Postgres
+	uv run pytest -q -m integration
 
 lint:
 	uv run ruff check . && uv run ruff format --check .

@@ -1,52 +1,85 @@
 # Korean News Trend Tracker
 
-Collects Korean news headlines from public RSS feeds, extracts nouns, and finds spiking topics.
-(Work in progress. Full README comes in Phase 6.)
+Collects Korean news headlines from 10 public RSS sources every 10 minutes, extracts the
+nouns from each headline and summary, and shows which topics are spiking right now
+compared with their usual level.
+
+Built as a small but complete data pipeline: **Airflow** schedules the fetching, **Kafka**
+buffers raw items, an always-on **consumer** cleans them and extracts keywords,
+**Postgres** stores everything, and a **Streamlit** dashboard shows the trends.
+Everything runs locally with one `docker compose up`.
+
+```mermaid
+flowchart LR
+    rss[(10 RSS sources)] --> af["Airflow<br/>every 10 min<br/>one task per source"]
+    af -- raw items --> k[["Kafka<br/>news.raw<br/>kept 24 h"]]
+    k --> c["consumer<br/>clean · dedupe · keywords"]
+    c --> pg[(Postgres)]
+    c -. unprocessable .-> dlq[["Kafka<br/>news.raw.dlq<br/>kept 7 days"]]
+    pg --> d["Streamlit dashboard"]
+```
 
 ## Quick start
 
-Needs only Docker.
+Needs Docker (Docker Desktop on Mac/Windows), `make` and `python3` (both preinstalled on
+macOS and most Linux; `make init` uses Python only to generate the passwords).
 
 ```bash
-cp .env.example .env      # change the password if you like
-docker compose up -d      # everything below; Airflow fetches every 10 minutes
+make init                 # creates .env with random passwords
+docker compose up -d      # builds and starts everything
 ```
 
-Dashboard: http://localhost:8501 · Airflow: http://localhost:8080 (login in `.env`).
-The first build takes a few minutes. All ports listen on 127.0.0.1 only.
+- Dashboard: http://localhost:8501
+- Airflow: http://localhost:8080 (user `admin`, password = `AIRFLOW_ADMIN_PASSWORD` in `.env`)
 
-```
-Airflow (every 10 min, one task per source)  ->  Kafka news.raw  ->  consumer  ->  Postgres  ->  dashboard
-                                                       |
-                                     unprocessable ->  news.raw.dlq
-```
+The first build takes several minutes (it downloads ~3 GB of base images and libraries). Airflow starts fetching on the next 10-minute mark
+(…:00, …:10, …); the dashboard shows data a minute after that. To fetch immediately:
+`docker compose run --rm ingest`.
 
-| Service      | What it does                                                         |
-|--------------|----------------------------------------------------------------------|
-| `postgres`   | Articles, keywords, pipeline status (and Airflow's own database)     |
-| `airflow-*`  | Schedules fetching; a failing feed only fails and retries its own task |
-| `kafka`      | Holds raw feed items for 24 h, so nothing is lost if Postgres is down |
-| `consumer`   | Cleans, dedupes, extracts keywords, writes to Postgres               |
-| `dashboard`  | Streamlit app; sidebar "Pipeline health" shows consumer lag and DLQ  |
-| `ingest`     | Manual one-off fetch: `docker compose run --rm ingest`               |
+All ports listen on 127.0.0.1 only, so nothing is reachable from other devices on your network.
 
-Useful: `make dlq` shows messages the consumer rejected, `make logs` follows all logs.
+**Resources** (measured): about **2.3 GB of memory** in Docker (consumer 0.55 GB, mostly the
+Korean language model; Kafka 0.5 GB; Airflow 0.85 GB; the rest small). Give Docker at least
+3 GB. Disk: about **4.5 GB** of images, plus up to 5 GB of build cache that
+`docker builder prune` can reclaim. The data itself is small: the first day held ~1,650 articles, about 4 MB with keywords and indexes.
 
-### Local development (optional)
+| Service       | What it does                                                            |
+|---------------|-------------------------------------------------------------------------|
+| `postgres`    | Articles, keywords, pipeline status, and Airflow's own database         |
+| `airflow-*`   | API server + UI, scheduler (runs the tasks), DAG processor              |
+| `kafka`       | Single broker; holds raw feed items so nothing is lost if Postgres is down |
+| `kafka-init`  | Creates the topics, then exits (safe to run on every start)             |
+| `consumer`    | Reads Kafka, cleans, dedupes, extracts keywords, writes to Postgres     |
+| `dashboard`   | Streamlit app                                                            |
+| `ingest`      | Manual one-off fetch (`docker compose run --rm ingest`)                 |
 
-Needs Python 3.11/3.12 and [uv](https://docs.astral.sh/uv/).
+## How it works
 
-```bash
-make setup        # install deps into .venv
-make db           # start only Postgres
-make ingest       # fetch on your machine, publish to Kafka (stack running)
-make ingest-direct # fetch and write straight to Postgres, no Kafka
-make dashboard    # run Streamlit on your machine
-make test lint    # tests and linter
-make top          # top 20 keywords in SQL
-```
+**Fetching (Airflow).** The `news_ingest` DAG runs every 10 minutes with one task per news
+source. A broken feed only fails its own task, which retries twice (30 s, then ~60 s) and is
+killed after 3 minutes; the other sources are unaffected. Runs never overlap and missed runs
+are not backfilled. Each task runs `news-ingest --source <name>`, which downloads the feeds
+and publishes every item to Kafka. It fails (so Airflow retries) if Kafka does not confirm
+every message.
 
-## Trend score
+**Messages (Kafka).** One JSON message per raw feed item, keyed by source, with a
+`schema_version` so the format can change later. `news.raw` has 6 partitions and keeps 24 hours
+(max ~512 MB). Messages the consumer cannot process go to `news.raw.dlq` with the error in
+the message headers, kept 7 days.
+
+**Processing (consumer).** Reads up to 200 messages or 2 seconds' worth, then:
+strips HTML and bylines, normalises URLs (drops tracking parameters), drops photo-only posts,
+removes duplicates (same URL, or the same long summary from the same source, also against
+articles stored earlier), and extracts nouns with [kiwipiepy](https://github.com/bab2min/kiwipiepy)
+(pure Python, no Java), minus a stopword list (`src/process/stopwords.txt`).
+It writes to Postgres and only then marks the messages as read in Kafka.
+
+**Dashboard.** "Top & trending" ranks keywords by count and by trend score for the last 1 h,
+24 h or 7 d; click a keyword to see its articles. "Keyword search" shows one keyword per hour
+over time. The sidebar's **Pipeline health** panel shows messages waiting in Kafka, the last
+batch time and the DLQ size; it turns red if the consumer has been silent for 2 minutes.
+
+### Trend score
 
 ```
 score = (articles in current window + smoothing) / (average of previous N windows + smoothing)
@@ -54,4 +87,98 @@ score = (articles in current window + smoothing) / (average of previous N window
 
 1.0 means a keyword is at its usual level; 3.0 means three times usual. Smoothing keeps a word
 that goes from 0 to 1 mention from looking infinitely "hot", and a minimum count hides noise.
-Windows: 1h vs. previous 24h, 24h vs. previous 7 days, 7d vs. previous 4 weeks.
+Windows: 1h vs. previous 24h, 24h vs. previous 7 days, 7d vs. previous 4 weeks. Until enough
+history exists, the dashboard says so: baselines are near 0 and the score mostly follows the count.
+
+## Design decisions
+
+- **One Airflow task per source**, not one task for all: failures, retries and run times are
+  visible per source in the UI, and one slow site cannot hold up the rest.
+- **Kafka between fetching and processing**: fetch tasks stay short (keyword extraction is the
+  slow part); Postgres downtime does not lose news; and the last 24 h of raw items can be
+  reprocessed after improving the cleaner or stopwords, without refetching.
+- **At-least-once delivery with idempotent writes**: offsets are committed only after Postgres
+  commits. A message delivered twice is harmless because `articles.url` is unique. Simpler and
+  more robust than exactly-once transactions.
+- **A dead-letter topic** so one bad message cannot block everything behind it.
+- **Our code in its own virtualenv inside the Airflow image**: Airflow and the app pin different
+  versions of shared libraries; separate environments mean neither can break the other.
+  The Airflow image is the "slim" one plus only the `postgres` and `fab` extras (1.9 GB vs. 3.9 GB).
+- **Headlines and summaries only**, from public RSS feeds: no full-text scraping. Links point to
+  the publishers' own sites.
+
+## Operations
+
+```bash
+make logs          # follow all logs
+make dlq           # show messages the consumer rejected, with their errors
+make counts        # articles per source
+make top           # top 20 keywords of all time
+make psql          # SQL shell
+docker compose down              # stop everything, keep all data
+docker compose down -v           # stop and DELETE all data (articles, Kafka, Airflow history)
+```
+
+**Reprocess the last 24 h** (e.g. after changing stopwords): stored articles are skipped by
+URL, so first delete what you want rebuilt, then rewind the consumer:
+
+```bash
+docker compose stop consumer
+docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 \
+  --group news-consumer --topic news.raw --reset-offsets --to-datetime 2026-12-17T00:00:00.000 --execute
+docker compose start consumer
+```
+
+**Troubleshooting**
+
+- *Port already in use*: change `POSTGRES_PORT`, `DASHBOARD_PORT`, `AIRFLOW_PORT` or
+  `KAFKA_PORT` in `.env`.
+- *Services restarting or very slow*: Docker probably has too little memory (needs ~3 GB).
+- *Disk full*: `docker builder prune` removes build cache. Don't use Docker Desktop's
+  "Clean / Purge data": it also deletes the data volumes.
+- *Kafka volume looks big (1 GB+) in Docker Desktop*: Kafka preallocates sparse index files;
+  real use is a few MB. New installs create only one internal offsets partition, which avoids this.
+- *Pipeline health is red*: `docker compose logs consumer`. The consumer retries Postgres
+  forever, so it usually recovers by itself once Postgres is back.
+
+## Failure drills (tested 2026-12-17)
+
+| Drill | Result |
+|---|---|
+| One feed's host blocked | Its task failed after 3 attempts; the other 9 sources succeeded in the same run |
+| Postgres stopped for 5 min | 884 messages waited in Kafka; all processed ~20 s after Postgres returned, nothing lost |
+| Consumer stopped, then started | Stopped cleanly in 2 s; the backlog drained in ~30 s |
+| Malformed / unknown-version messages | Both landed in the DLQ with their errors; good messages kept flowing |
+
+`make integration` repeats the core of this automatically: it publishes test items (twice, to
+check duplicates are skipped) plus a malformed one to throwaway topics, runs the real consumer
+against the real Postgres, checks the results and the DLQ, and cleans up after itself.
+
+## Development
+
+Needs Python 3.11/3.12 and [uv](https://docs.astral.sh/uv/).
+
+```bash
+make setup          # install deps into .venv
+make test lint      # unit tests (no Docker needed) and linter
+make integration    # end-to-end test (needs the stack running)
+make db             # start only Postgres
+make ingest-direct  # fetch and write straight to Postgres, no Kafka
+make ingest         # fetch and publish to Kafka (stack running)
+make consume        # run the consumer on your machine (stop the container first)
+make dashboard      # Streamlit on your machine
+```
+
+Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, producer, consumer),
+`src/process` (cleaning, keywords, trend score), `src/db` (schema, writes, dashboard queries),
+`src/dashboard`, `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
+
+## Limitations
+
+- **Airflow and the app share one Postgres server.** When it is down, the scheduler also stops
+  (and restarts itself afterwards), so no fetching happens during the outage. A separate
+  database server would avoid this at the cost of ~100 MB more memory.
+- **Single Kafka broker, one copy of each message**: fine on one machine, not fault-tolerant.
+- **Noun extraction is word-level**: multi-word names can be split, and new slang may be missed.
+  Stopwords are a hand-made list.
+- **RSS gives only recent items**: there is no history from before the first run.

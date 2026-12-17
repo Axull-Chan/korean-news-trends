@@ -19,5 +19,5 @@ def pipeline_health(status: dict | None, now: datetime) -> tuple[str, str]:
     if lag is not None and lag > BEHIND_LAG:
         return "warning", f"Consumer is behind: {lag:,} messages waiting in Kafka."
     if status["dlq_total"]:
-        return "warning", f"{status['dlq_total']} message(s) sent to the DLQ (`make dlq`)."
+        return "warning", f"{status['dlq_total']} message(s) in the DLQ (`make dlq` shows them)."
     return "ok", "Pipeline healthy."

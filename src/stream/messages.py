@@ -20,8 +20,8 @@ SCHEMA_VERSION = 1
 
 def bootstrap_servers() -> str:
     load_dotenv()
-    # Inside Compose: kafka:9092. From your machine: localhost:9094.
-    return os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9094")
+    # Inside Compose: kafka:9092 (set in docker-compose.yml). From your machine: KAFKA_PORT.
+    return os.getenv("KAFKA_BOOTSTRAP_SERVERS") or f"localhost:{os.getenv('KAFKA_PORT', '9094')}"
 
 
 class MessageError(ValueError):

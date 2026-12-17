@@ -130,11 +130,13 @@ def pipeline_panel() -> None:
             last = status["last_message_at"]
             last_kst = pd.Timestamp(last).tz_convert(KST).strftime("%m-%d %H:%M") if last else "—"
             lag = status["lag"] if status["lag"] is not None else "?"
+            dlq = status["dlq_total"] if status["dlq_total"] is not None else "?"
             st.markdown(
                 f"- Waiting in Kafka: **{lag}**\n"
                 f"- Last batch (KST): **{last_kst}**\n"
                 f"- Since consumer start: {status['processed_total']:,} messages, "
-                f"{status['inserted_total']:,} new articles, {status['dlq_total']} to DLQ"
+                f"{status['inserted_total']:,} new articles"
+                f"\n- In the DLQ (kept 7 days): **{dlq}**"
             )
 
 

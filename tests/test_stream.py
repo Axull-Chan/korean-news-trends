@@ -182,3 +182,21 @@ def test_dlq_keeps_original_value_and_error_headers():
 def test_dlq_write_failure_stops_the_consumer():
     with pytest.raises(RuntimeError, match="DLQ"):
         send_to_dlq(FakeProducer(unconfirmed=1), [(FakeMessage(b"x"), "decode: x")])
+
+
+def test_dlq_size_comes_from_kafka_offsets():
+    from confluent_kafka import KafkaException
+
+    from stream.consumer import dlq_size
+
+    class FakeConsumer:
+        def __init__(self, fail=False):
+            self.fail = fail
+
+        def get_watermark_offsets(self, tp, timeout):
+            if self.fail:
+                raise KafkaException("down")
+            return 3, 5  # 2 messages left after retention removed the first 3
+
+    assert dlq_size(FakeConsumer()) == 2
+    assert dlq_size(FakeConsumer(fail=True)) is None

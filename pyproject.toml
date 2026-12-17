@@ -42,6 +42,9 @@ packages = ["src/ingest", "src/process", "src/db", "src/dashboard", "src/stream"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Integration tests need the running stack: `make integration`
+addopts = "-m 'not integration'"
+markers = ["integration: needs the running Docker stack (Kafka + Postgres)"]
 
 [tool.ruff]
 line-length = 100
