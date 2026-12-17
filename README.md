@@ -78,6 +78,9 @@ It writes to Postgres and only then marks the messages as read in Kafka.
 24 h or 7 d; click a keyword to see its articles. "Keyword search" shows one keyword per hour
 over time. The sidebar's **Pipeline health** panel shows messages waiting in Kafka, the last
 batch time and the DLQ size; it turns red if the consumer has been silent for 2 minutes.
+It also turns yellow when a source stops producing new articles for much longer than its
+usual rate explains (silence long enough to expect ≥ 6 articles), e.g. a feed stuck on the
+publisher's side while every Airflow task stays green.
 
 ### Trend score
 
@@ -182,3 +185,6 @@ Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, produce
 - **Noun extraction is word-level**: multi-word names can be split, and new slang may be missed.
   Stopwords are a hand-made list.
 - **RSS gives only recent items**: there is no history from before the first run.
+- **The stale-feed warning is coarse**: it uses each source's average rate over up to 7 days,
+  not time of day, so slow sources can trigger it during night-time lulls, and a short stall
+  (under ~1.5–5 h depending on the source) goes unnoticed.

@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from dashboard.health import pipeline_health
+from dashboard.health import pipeline_health, stale_sources
 from db import queries
 from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
 
@@ -61,6 +61,11 @@ def load_hourly(keyword: str, since: datetime) -> pd.DataFrame:
 @st.cache_data(ttl=15)
 def load_pipeline_status() -> dict | None:
     return queries.pipeline_status()
+
+
+@st.cache_data(ttl=CACHE_SECONDS)
+def load_source_freshness() -> list[dict]:
+    return queries.source_freshness()
 
 
 @st.cache_data(ttl=CACHE_SECONDS)
@@ -122,7 +127,9 @@ def sidebar() -> tuple[str, int, float]:
 def pipeline_panel() -> None:
     """Collapsed by default: for whoever runs the pipeline, not for readers."""
     status = load_pipeline_status()
-    level, message = pipeline_health(status, datetime.now(UTC))
+    now = datetime.now(UTC)
+    freshness = load_source_freshness()
+    level, message = pipeline_health(status, now, stale_sources(freshness, now))
     icon = {"ok": "🟢", "warning": "🟡", "error": "🔴"}[level]
     with st.sidebar.expander(f"{icon} Pipeline health", expanded=level == "error"):
         st.write(message)
@@ -137,6 +144,15 @@ def pipeline_panel() -> None:
                 f"- Since consumer start: {status['processed_total']:,} messages, "
                 f"{status['inserted_total']:,} new articles"
                 f"\n- In the DLQ (kept 7 days): **{dlq}**"
+            )
+        quiet = sorted(freshness, key=lambda r: r["last_new"])[:3]
+        if quiet:
+            st.caption(
+                "Longest without a new article: "
+                + ", ".join(
+                    f"{r['source']} {(now - r['last_new']).total_seconds() / 3600:.1f} h"
+                    for r in quiet
+                )
             )
 
 

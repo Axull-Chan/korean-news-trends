@@ -98,3 +98,26 @@ def pipeline_status() -> dict | None:
             return cur.execute(PIPELINE_STATUS).fetchone()
         except psycopg.errors.UndefinedTable:  # schema from before Phase 5
             return None
+
+
+# Per source: when we last stored something new, and how many articles it published
+# since we started watching it (max. 7 days), to know its usual rate.
+SOURCE_FRESHNESS = """
+WITH per AS (
+    SELECT source,
+           max(fetched_at)                                          AS last_new,
+           greatest(min(fetched_at), now() - interval '7 days')     AS since
+    FROM articles
+    GROUP BY source
+)
+SELECT p.source, p.last_new, p.since,
+       (SELECT count(*) FROM articles a
+        WHERE a.source = p.source AND a.published_at BETWEEN p.since AND now()) AS published
+FROM per p
+ORDER BY p.source
+"""
+
+
+def source_freshness() -> list[dict]:
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(SOURCE_FRESHNESS).fetchall()
