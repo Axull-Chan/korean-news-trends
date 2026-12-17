@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Korean News Trends</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%230f6e56'/><path d='M4 11l3-4 2 2 3-4' stroke='white' stroke-width='1.6' fill='none'/></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/">오늘의 뉴스</a>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#/" data-route="stories">Stories</a>
+        <a href="#/trends" data-route="trends">Trends</a>
+        <a href="#/search" data-route="search">Search</a>
+      </nav>
+      <div class="topbar-right">
+        <button class="health" id="health-btn" type="button" aria-expanded="false" aria-controls="health-panel">
+          <span class="dot" id="health-dot"></span><span id="health-label">Loading</span>
+        </button>
+        <div class="segmented" role="radiogroup" aria-label="Time window" id="window-switch">
+          <button type="button" role="radio" data-window="1h">1h</button>
+          <button type="button" role="radio" data-window="24h">24h</button>
+          <button type="button" role="radio" data-window="7d">7d</button>
+        </div>
+      </div>
+    </div>
+    <div class="health-panel" id="health-panel" hidden></div>
+  </header>
+
+  <main id="view" class="page" aria-live="polite"></main>
+
+  <footer class="page footer">
+    Headlines and links from public RSS feeds. Articles open on the publisher's site.
+    <a href="/api/docs">API</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

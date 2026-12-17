@@ -1,0 +1,140 @@
+"""API tests with the database replaced by fakes (no Postgres needed)."""
+
+import warnings
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    from fastapi.testclient import TestClient
+
+from web import api
+
+NOW = datetime.now(UTC)
+
+
+@pytest.fixture
+def client(monkeypatch):
+    q = api.queries
+    monkeypatch.setattr(
+        q, "overview", lambda: {"articles": 10, "sources": 2, "last_fetch": NOW, "last_24h": 7}
+    )
+    monkeypatch.setattr(
+        q,
+        "pipeline_status",
+        lambda: {"updated_at": NOW, "last_message_at": NOW, "lag": 0, "dlq_total": 0},
+    )
+    monkeypatch.setattr(
+        q,
+        "source_freshness",
+        lambda: [
+            {"source": "yonhap", "last_new": NOW, "since": NOW - timedelta(days=1), "published": 50}
+        ],
+    )
+    headlines = [
+        {
+            "id": i,
+            "published_at": NOW - timedelta(minutes=i),
+            "source": src,
+            "title": title,
+            "url": f"https://example.test/{i}",
+        }
+        for i, (src, title) in enumerate(
+            [
+                ("yonhap", "평택 위험물 창고 붕괴"),
+                ("khan", "평택 창고 붕괴 2명 고립"),
+                ("donga", "평택 위험물 창고서 선반 붕괴"),
+            ]
+            + [("mk", f"기타 소식 {n}호") for n in range(40)]
+        )
+    ]
+    monkeypatch.setattr(q, "headlines", lambda since: headlines)
+    monkeypatch.setattr(
+        q,
+        "window_counts",
+        lambda secs, n_prev: {"평택": {0: 3}, "창고": {0: 3, 1: 1}, "날씨": {1: 2}},
+    )
+    monkeypatch.setattr(q, "sparklines", lambda kws, step, n: {k: [0] * (n - 1) + [3] for k in kws})
+    monkeypatch.setattr(
+        q,
+        "keyword_hourly",
+        lambda kw, since: [
+            {"hour": NOW.replace(minute=0, second=0, microsecond=0), "article_count": 2}
+        ],
+    )
+    monkeypatch.setattr(
+        q,
+        "keyword_articles",
+        lambda kw, since: [
+            {
+                "published_at": NOW,
+                "source": "khan",
+                "title": "<b>평택</b>",
+                "url": "https://example.test/x",
+            }
+        ],
+    )
+    monkeypatch.setattr(q, "keyword_suggestions", lambda text: [{"keyword": "평택", "articles": 3}])
+    for fn in (api.overview, api.health, api.stories, api.trends, api.keyword, api.suggest):
+        fn.cache_clear()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield TestClient(api.app)
+
+
+def test_stories_groups_headlines_and_names_outlets(client):
+    body = client.get("/api/stories?window=24h").json()
+    assert body["headlines"] == 43
+    (story,) = body["stories"]
+    assert story["article_count"] == 3
+    assert {s["name"] for s in story["sources"]} == {"연합뉴스", "경향신문", "동아일보"}
+    assert story["first"] <= story["latest"]
+    assert len(story["articles"]) == 3
+
+
+def test_trends_returns_rising_top_and_sparklines(client):
+    body = client.get("/api/trends?window=24h&min_count=3").json()
+    assert [t["keyword"] for t in body["rising"]] == ["평택", "창고"]
+    assert body["rising"][0]["spark"][-1] == 3
+    assert {t["keyword"] for t in body["top"]} == {"평택", "창고", "날씨"}
+    assert body["spark_step_seconds"] == 3 * 3600
+
+
+def test_keyword_keeps_titles_as_plain_data(client):
+    body = client.get("/api/keyword", params={"kw": "평택"}).json()
+    assert body["articles"][0]["title"] == "<b>평택</b>"  # escaping is the front end's job
+    assert body["articles"][0]["name"] == "경향신문"
+    assert body["hourly"][0]["count"] == 2
+
+
+def test_health_and_overview(client):
+    assert client.get("/api/health").json()["level"] == "ok"
+    assert client.get("/api/overview").json()["articles"] == 10
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/stories?window=2h", "/api/trends?limit=0", "/api/keyword", "/api/suggest?q="]
+)
+def test_bad_parameters_are_rejected(client, path):
+    assert client.get(path).status_code == 422
+
+
+def test_front_end_is_served(client):
+    page = client.get("/")
+    assert page.status_code == 200 and "app.js" in page.text
+    assert client.get("/app.js").status_code == 200
+
+
+def test_cache_returns_same_result_until_cleared(monkeypatch):
+    calls = []
+
+    @api.cached(60)
+    def f(x):
+        calls.append(x)
+        return x * 2
+
+    assert f(2) == 4 and f(2) == 4 and calls == [2]
+    f.cache_clear()
+    f(2)
+    assert calls == [2, 2]

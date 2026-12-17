@@ -43,6 +43,19 @@ FROM articles
 WHERE published_at > %(since)s AND published_at <= now()
 """
 
+# Articles per keyword in `n` steps of `step` seconds going back from now (bucket 0 = newest)
+SPARKLINES = """
+SELECT k.keyword,
+       floor(extract(epoch FROM (now() - a.published_at)) / %(step)s::int)::int AS bucket,
+       count(*) AS n
+FROM article_keywords k
+JOIN articles a ON a.id = k.article_id
+WHERE k.keyword = ANY(%(keywords)s)
+  AND a.published_at > now() - make_interval(secs => %(step)s::int * %(n)s::int)
+  AND a.published_at <= now()
+GROUP BY 1, 2
+"""
+
 KEYWORD_SUGGESTIONS = """
 SELECT keyword, count(*) AS articles
 FROM article_keywords
@@ -86,6 +99,19 @@ def headlines(since: datetime) -> list[dict]:
     """All articles published since `since`, for grouping into stories."""
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(HEADLINES, {"since": since}).fetchall()
+
+
+def sparklines(keywords: list[str], step_seconds: int, n: int) -> dict[str, list[int]]:
+    """{keyword: [count per step, oldest first]} over the last n steps."""
+    out = {k: [0] * n for k in keywords}
+    if not keywords:
+        return out
+    with connect() as conn:
+        params = {"keywords": keywords, "step": step_seconds, "n": n}
+        for keyword, bucket, count in conn.execute(SPARKLINES, params):
+            if 0 <= bucket < n:
+                out[keyword][n - 1 - bucket] = count
+    return out
 
 
 def keyword_suggestions(text: str, limit: int = 10) -> list[dict]:

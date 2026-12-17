@@ -6,7 +6,8 @@ compared with their usual level.
 
 Built as a small but complete data pipeline: **Airflow** schedules the fetching, **Kafka**
 buffers raw items, an always-on **consumer** cleans them and extracts keywords,
-**Postgres** stores everything, and a **Streamlit** dashboard shows the trends.
+**Postgres** stores everything, and a web UI (plain HTML/JS over a small FastAPI JSON API)
+shows the stories and trends. The original **Streamlit** dashboard still runs alongside.
 Everything runs locally with one `docker compose up`.
 
 ```mermaid
@@ -16,6 +17,7 @@ flowchart LR
     k --> c["consumer<br/>clean · dedupe · keywords"]
     c --> pg[(Postgres)]
     c -. unprocessable .-> dlq[["Kafka<br/>news.raw.dlq<br/>kept 7 days"]]
+    pg --> api["JSON API<br/>(FastAPI)"] --> ui["Web UI<br/>HTML · JS · CSS"]
     pg --> d["Streamlit dashboard"]
 ```
 
@@ -29,7 +31,8 @@ make init                 # creates .env with random passwords
 docker compose up -d      # builds and starts everything
 ```
 
-- Dashboard: http://localhost:8501
+- News UI: http://localhost:8000 (stories, trends, search)
+- Streamlit dashboard: http://localhost:8501
 - Airflow: http://localhost:8080 (user `admin`, password = `AIRFLOW_ADMIN_PASSWORD` in `.env`)
 
 The first build takes several minutes (it downloads ~3 GB of base images and libraries). Airflow starts fetching on the next 10-minute mark
@@ -50,6 +53,7 @@ Korean language model; Kafka 0.5 GB; Airflow 0.85 GB; the rest small). Give Dock
 | `kafka`       | Single broker; holds raw feed items so nothing is lost if Postgres is down |
 | `kafka-init`  | Creates the topics, then exits (safe to run on every start)             |
 | `consumer`    | Reads Kafka, cleans, dedupes, extracts keywords, writes to Postgres     |
+| `web`         | News UI + JSON API (FastAPI, `src/web`)                                  |
 | `dashboard`   | Streamlit app                                                            |
 | `ingest`      | Manual one-off fetch (`docker compose run --rm ingest`)                 |
 
@@ -76,7 +80,21 @@ together without a space are kept as one compound (인공지능, not 인공 + �
 헌법재판소), with names inside a compound also kept on their own (트럼프 in 트럼프정부).
 It writes to Postgres and only then marks the messages as read in Kafka.
 
-**Dashboard.** "Top & trending" ranks keywords by count and by trend score for the last 1 h,
+**Web UI** (http://localhost:8000). **Stories** shows each news event as a card: the most
+typical headline, a coverage bar with one segment per outlet (width = its articles), the
+time span, and the other outlets' headlines ("Show all" lists every article, newest first).
+Beside it, **rising keywords** with a growth badge (×N = N times the usual level, "new" when
+the usual level is 0) and a sparkline. **Trends** shows all rising and most-mentioned
+keywords; **Search** shows one keyword per hour and its articles, with suggestions as you
+type. The 1h / 24h / 7d switch applies to every page and is remembered; the coloured dot
+opens the pipeline status (same rules as below). Pages refresh every minute.
+
+Front end: `src/web/static` (`index.html`, `app.js`, `style.css`): no framework, no build
+step, nothing loaded from the internet, and feed text is always inserted as text, never as
+HTML. API: `src/web/api.py`, documented at http://localhost:8000/api/docs; results are
+cached for 60 s (health for 15 s).
+
+**Streamlit dashboard** (http://localhost:8501). "Top & trending" ranks keywords by count and by trend score for the last 1 h,
 24 h or 7 d; click a keyword to see its articles. "Stories" groups articles about the same
 news event (see below). "Keyword search" shows one keyword per hour over time. The sidebar's **Pipeline health** panel shows messages waiting in Kafka, the last
 batch time and the DLQ size; it turns red if the consumer has been silent for 2 minutes.
@@ -219,12 +237,13 @@ make db             # start only Postgres
 make ingest-direct  # fetch and write straight to Postgres, no Kafka
 make ingest         # fetch and publish to Kafka (stack running)
 make consume        # run the consumer on your machine (stop the container first)
+make web            # news UI + API on your machine (http://localhost:8000)
 make dashboard      # Streamlit on your machine
 ```
 
 Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, producer, consumer),
 `src/process` (cleaning, keywords, trend score), `src/db` (schema, writes, dashboard queries),
-`src/dashboard`, `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
+`src/web` (JSON API and front end), `src/dashboard` (Streamlit, health rules), `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
 
 ## Limitations
 
