@@ -8,18 +8,24 @@ dependencies = [
     "feedparser==6.0.14",
     "httpx==0.29.0",
     "kiwipiepy==0.26.0",
-    "pandas==3.1.2",
-    "plotly==7.2.0",
     "psycopg[binary]==3.3.10",
     "python-dotenv==1.2.4",
-    "streamlit==1.68.0",
 ]
 
 [dependency-groups]
+# Only the dashboard needs these; the Airflow image skips them to stay small
+dashboard = [
+    "pandas==3.1.2",
+    "plotly==7.2.0",
+    "streamlit==1.68.0",
+]
 dev = [
     "pytest==9.2.0",
     "ruff==0.17.7",
 ]
+
+[tool.uv]
+default-groups = ["dev", "dashboard"]
 
 [project.scripts]
 news-ingest = "ingest.run:main"

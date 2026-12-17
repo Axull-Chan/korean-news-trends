@@ -15,16 +15,20 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# 1) Dependencies only. This layer is cached until pyproject.toml / uv.lock change,
-#    so editing code does not re-download kiwipiepy, streamlit, etc.
+# 1) Dependencies only (runtime + dashboard group, no dev tools). This layer is cached
+#    until pyproject.toml / uv.lock change, so editing code does not re-download
+#    kiwipiepy, streamlit, etc. uv's download cache lives in a build cache mount,
+#    not in the image (that alone saved ~1 GB).
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
 
 # 2) Our code
 COPY src ./src
 COPY sql ./sql
 COPY .streamlit ./.streamlit
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
 
 # Don't run as root inside the container
 RUN useradd --create-home --uid 10001 app

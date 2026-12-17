@@ -54,12 +54,18 @@ def fetch_feed(feed: Feed, client: httpx.Client) -> list[RawArticle]:
     return parse_feed(feed, resp.content)
 
 
-def fetch_all(feeds: list[Feed]) -> tuple[list[RawArticle], dict[str, str]]:
+def make_client() -> httpx.Client:
+    headers = {"User-Agent": USER_AGENT}
+    return httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True, headers=headers)
+
+
+def fetch_all(
+    feeds: list[Feed], client: httpx.Client | None = None
+) -> tuple[list[RawArticle], dict[str, str]]:
     """Fetch every feed. A failing feed is logged and skipped, never fatal."""
     articles: list[RawArticle] = []
     errors: dict[str, str] = {}
-    headers = {"User-Agent": USER_AGENT}
-    with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True, headers=headers) as client:
+    with client or make_client() as client:
         for feed in feeds:
             try:
                 items = fetch_feed(feed, client)

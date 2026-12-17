@@ -1,7 +1,11 @@
 # Fresh start:  cp .env.example .env && docker compose up
 # Dashboard:    http://localhost:8501
+# Airflow UI:   http://localhost:8080   (login from .env: AIRFLOW_ADMIN_USER / _PASSWORD)
+#
+# Ports are bound to 127.0.0.1: reachable from this computer only, not your Wi-Fi.
 
 x-app: &app
+  image: korean-news-trends-app  # one image shared by every app service
   build: .
   env_file: .env
   environment:
@@ -13,6 +17,35 @@ x-app: &app
     postgres:
       condition: service_healthy
 
+x-airflow: &airflow
+  image: korean-news-trends-airflow  # one image shared by every Airflow service
+  build:
+    context: .
+    dockerfile: airflow/Dockerfile
+  env_file: .env
+  environment: &airflow-env
+    # Used by the ingest tasks (our app), same as the other app containers
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    # Airflow's own settings (AIRFLOW__SECTION__KEY overrides airflow.cfg)
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: "4"  # max tasks at once: keeps memory use low
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"  # start running unattended
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    AIRFLOW__API__WORKERS: "1"
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - airflow-logs:/opt/airflow/logs
+  restart: unless-stopped
+  depends_on: &airflow-depends
+    airflow-init:
+      condition: service_completed_successfully
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -22,7 +55,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       # Postgres 18+ images keep data under /var/lib/postgresql (not .../data)
       - pgdata:/var/lib/postgresql
@@ -34,13 +67,6 @@ services:
       timeout: 3s
       retries: 10
 
-  # One-shot: fetch feeds once at startup so a fresh install has data.
-  # (Phase 4 hands the every-10-minutes schedule to Airflow.)
-  ingest:
-    <<: *app
-    command: ["news-ingest"]
-    restart: "no"
-
   dashboard:
     <<: *app
     command:
@@ -48,7 +74,7 @@ services:
        "--server.address=0.0.0.0", "--server.port=8501"]
     restart: unless-stopped
     ports:
-      - "${DASHBOARD_PORT:-8501}:8501"
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
     healthcheck:
       # The slim image has no curl, so use Python to hit Streamlit's health endpoint
       test: ["CMD", "python", "-c",
@@ -58,5 +84,88 @@ services:
       start_period: 20s
       retries: 3
 
+  # Manual one-off run (Airflow does the scheduled runs):  docker compose run --rm ingest
+  ingest:
+    <<: *app
+    command: ["news-ingest"]
+    restart: "no"
+    profiles: ["manual"]
+
+  # ---------- Airflow ----------
+
+  # Airflow keeps its own metadata in a separate database on the same server.
+  # Created here (not in an initdb script) so it also works on an existing data volume.
+  airflow-db:
+    image: postgres:18-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    command:
+      - sh
+      - -c
+      - psql -tAc "SELECT 1 FROM pg_database WHERE datname='airflow'" | grep -q 1
+        || psql -c "CREATE DATABASE airflow"
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Migrates Airflow's schema and creates the admin user, then exits.
+  airflow-init:
+    <<: *airflow
+    command: version
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    restart: "no"
+    depends_on:
+      airflow-db:
+        condition: service_completed_successfully
+
+  # Web UI + REST API, and the "execution API" that running tasks report to
+  airflow-apiserver:
+    <<: *airflow
+    command: api-server
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+
+  # Decides what should run when; with LocalExecutor it also runs the tasks
+  airflow-scheduler:
+    <<: *airflow
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+    depends_on:
+      <<: *airflow-depends
+      airflow-apiserver:
+        condition: service_healthy
+
+  # Parses files in dags/ and stores the DAG definitions
+  airflow-dag-processor:
+    <<: *airflow
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type DagProcessorJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+
 volumes:
   pgdata:
+  airflow-logs:

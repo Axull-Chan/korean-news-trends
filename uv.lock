@@ -285,18 +285,21 @@ sdist = { url = "https://files.pythonhosted.org/packages/b2/a3/4c00792cd2317f844
 name = "korean-news-trends"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dashboard", "dev"]
 dependencies = [
     { name = "feedparser" },
     { name = "httpx" },
     { name = "kiwipiepy" },
-    { name = "pandas" },
-    { name = "plotly" },
     { name = "psycopg", extra = ["binary"] },
     { name = "python-dotenv" },
-    { name = "streamlit" },
 ]
 
 [package.dev-dependencies]
+dashboard = [
+    { name = "pandas" },
+    { name = "plotly" },
+    { name = "streamlit" },
+]
 dev = [
     { name = "pytest" },
     { name = "ruff" },
@@ -307,14 +310,16 @@ requires-dist = [
     { name = "feedparser", specifier = "==6.0.14" },
     { name = "httpx", specifier = "==0.29.0" },
     { name = "kiwipiepy", specifier = "==0.26.0" },
-    { name = "pandas", specifier = "==3.1.2" },
-    { name = "plotly", specifier = "==7.2.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.10" },
     { name = "python-dotenv", specifier = "==1.2.4" },
-    { name = "streamlit", specifier = "==1.68.0" },
 ]
 
 [package.metadata.requires-dev]
+dashboard = [
+    { name = "pandas", specifier = "==3.1.2" },
+    { name = "plotly", specifier = "==7.2.0" },
+    { name = "streamlit", specifier = "==1.68.0" },
+]
 dev = [
     { name = "pytest", specifier = "==9.2.0" },
     { name = "ruff", specifier = "==0.17.7" },
