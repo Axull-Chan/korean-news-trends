@@ -118,12 +118,17 @@ make dlq           # show messages the consumer rejected, with their errors
 make counts        # articles per source
 make top           # top 20 keywords of all time
 make psql          # SQL shell
+make rebuild-keywords  # recompute all stored keywords after editing stopwords
 docker compose down              # stop everything, keep all data
 docker compose down -v           # stop and DELETE all data (articles, Kafka, Airflow history)
 ```
 
-**Reprocess the last 24 h** (e.g. after changing stopwords): stored articles are skipped by
-URL, so first delete what you want rebuilt, then rewind the consumer:
+**After editing stopwords** (`src/process/stopwords.txt`): `docker compose build` and
+`docker compose up -d` so the consumer uses the new list, then `make rebuild-keywords`
+to recompute keywords for every stored article from its title and summary (no refetch).
+
+**Reprocess the last 24 h of raw items** (e.g. after changing the cleaner): stored articles are
+skipped by URL, so first delete what you want rebuilt, then rewind the consumer:
 
 ```bash
 docker compose stop consumer

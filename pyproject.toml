@@ -31,6 +31,7 @@ default-groups = ["dev", "dashboard"]
 [project.scripts]
 news-ingest = "ingest.run:main"
 news-consume = "stream.consumer:main"
+news-rebuild-keywords = "process.rebuild:main"
 
 [build-system]
 requires = ["hatchling"]
