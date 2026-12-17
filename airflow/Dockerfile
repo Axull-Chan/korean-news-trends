@@ -28,7 +28,7 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/news-venv \
 
 WORKDIR /opt/news
 COPY --chown=airflow:0 pyproject.toml uv.lock README.md ./
-# --no-default-groups: runtime deps only (no dashboard, no dev tools)
+# --no-default-groups: runtime deps only (no web UI, no dev tools)
 RUN --mount=type=cache,target=/tmp/uv-cache,uid=50000 \
     uv sync --frozen --no-default-groups --no-install-project --python /usr/local/bin/python
 COPY --chown=airflow:0 src ./src

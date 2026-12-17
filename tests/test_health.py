@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from dashboard.health import pipeline_health
+from web.health import pipeline_health
 
 NOW = datetime(2026, 12, 17, 10, 0, tzinfo=UTC)
 
@@ -34,7 +34,7 @@ def test_unknown_lag_is_not_an_alarm():
 
 # ---------- stale sources ----------
 
-from dashboard.health import stale_sources  # noqa: E402
+from web.health import stale_sources  # noqa: E402
 
 
 def src(name, silent_h, per_hour, history_h=24):
@@ -75,7 +75,7 @@ def test_stale_shows_as_warning_after_consumer_checks():
 
 import os  # noqa: E402
 
-from dashboard.health import newest_backup  # noqa: E402
+from web.health import newest_backup  # noqa: E402
 
 
 def test_newest_backup_ignores_half_written_and_other_files(tmp_path):

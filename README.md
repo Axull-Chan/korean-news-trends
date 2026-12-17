@@ -6,8 +6,8 @@ compared with their usual level.
 
 Built as a small but complete data pipeline: **Airflow** schedules the fetching, **Kafka**
 buffers raw items, an always-on **consumer** cleans them and extracts keywords,
-**Postgres** stores everything, and a web UI (plain HTML/JS over a small FastAPI JSON API)
-shows the stories and trends. The original **Streamlit** dashboard still runs alongside.
+**Postgres** stores everything, and a web UI (plain HTML/JS over a small **FastAPI** JSON
+API) shows the news stories and trending keywords.
 Everything runs locally with one `docker compose up`.
 
 ```mermaid
@@ -18,7 +18,6 @@ flowchart LR
     c --> pg[(Postgres)]
     c -. unprocessable .-> dlq[["Kafka<br/>news.raw.dlq<br/>kept 7 days"]]
     pg --> api["JSON API<br/>(FastAPI)"] --> ui["Web UI<br/>HTML · JS · CSS"]
-    pg --> d["Streamlit dashboard"]
 ```
 
 ## Quick start
@@ -32,18 +31,17 @@ docker compose up -d      # builds and starts everything
 ```
 
 - News UI: http://localhost:8000 (stories, trends, search)
-- Streamlit dashboard: http://localhost:8501
 - Airflow: http://localhost:8080 (user `admin`, password = `AIRFLOW_ADMIN_PASSWORD` in `.env`)
 
 The first build takes several minutes (it downloads ~3 GB of base images and libraries). Airflow starts fetching on the next 10-minute mark
-(…:00, …:10, …); the dashboard shows data a minute after that. To fetch immediately:
+(…:00, …:10, …); the news UI shows data a minute after that. To fetch immediately:
 `docker compose run --rm ingest`.
 
 All ports listen on 127.0.0.1 only, so nothing is reachable from other devices on your network.
 
-**Resources** (measured): about **2.3 GB of memory** in Docker (consumer 0.55 GB, mostly the
-Korean language model; Kafka 0.5 GB; Airflow 0.85 GB; the rest small). Give Docker at least
-3 GB. Disk: about **4.5 GB** of images, plus up to 5 GB of build cache that
+**Resources** (measured): about **2.8 GB of memory** in Docker (Airflow 0.95 GB; Kafka 0.6 GB;
+the consumer and the web UI about 0.55 GB each, mostly the Korean language model that each
+loads; Postgres 0.1 GB). Give Docker at least 3.5 GB. Disk: about **3.8 GB** of images, plus up to 5 GB of build cache that
 `docker builder prune` can reclaim. The data itself is small: the first day held ~1,650 articles, about 4 MB with keywords and indexes.
 
 | Service       | What it does                                                            |
@@ -54,7 +52,6 @@ Korean language model; Kafka 0.5 GB; Airflow 0.85 GB; the rest small). Give Dock
 | `kafka-init`  | Creates the topics, then exits (safe to run on every start)             |
 | `consumer`    | Reads Kafka, cleans, dedupes, extracts keywords, writes to Postgres     |
 | `web`         | News UI + JSON API (FastAPI, `src/web`)                                  |
-| `dashboard`   | Streamlit app                                                            |
 | `ingest`      | Manual one-off fetch (`docker compose run --rm ingest`)                 |
 
 ## How it works
@@ -85,19 +82,21 @@ typical headline, a coverage bar with one segment per outlet (width = its articl
 time span, and the other outlets' headlines ("Show all" lists every article, newest first).
 Beside it, **rising keywords** with a growth badge (×N = N times the usual level, "new" when
 the usual level is 0) and a sparkline. **Trends** shows all rising and most-mentioned
-keywords; **Search** shows one keyword per hour and its articles, with suggestions as you
-type. The 1h / 24h / 7d switch applies to every page and is remembered; the coloured dot
-opens the pipeline status (same rules as below). Pages refresh every minute.
+keywords, with the overview numbers (articles stored, last fetch) and the trend settings
+(minimum mentions, smoothing; see below). **Search** shows one keyword per hour over the
+last 24 h, 7 d or 30 d and its articles, with suggestions as you type. The 1h / 24h / 7d
+switch applies to every page; it and the settings are remembered in the browser. Pages
+refresh every minute.
 
 Front end: `src/web/static` (`index.html`, `app.js`, `style.css`): no framework, no build
 step, nothing loaded from the internet, and feed text is always inserted as text, never as
 HTML. API: `src/web/api.py`, documented at http://localhost:8000/api/docs; results are
 cached for 60 s (health for 15 s).
 
-**Streamlit dashboard** (http://localhost:8501). "Top & trending" ranks keywords by count and by trend score for the last 1 h,
-24 h or 7 d; click a keyword to see its articles. "Stories" groups articles about the same
-news event (see below). "Keyword search" shows one keyword per hour over time. The sidebar's **Pipeline health** panel shows messages waiting in Kafka, the last
-batch time and the DLQ size; it turns red if the consumer has been silent for 2 minutes.
+**Pipeline status.** The coloured dot in the top bar opens the status panel: messages
+waiting in Kafka, the last batch time, totals since the consumer started, the DLQ size,
+the last backup and the quietest outlets. It turns red if the consumer has been silent for
+2 minutes.
 It also turns yellow when a source stops producing new articles for much longer than its
 usual rate explains (silence long enough to expect ≥ 6 articles), e.g. a feed stuck on the
 publisher's side while every Airflow task stays green.
@@ -111,7 +110,7 @@ score = (articles in current window + smoothing) / (average of previous N window
 1.0 means a keyword is at its usual level; 3.0 means three times usual. Smoothing keeps a word
 that goes from 0 to 1 mention from looking infinitely "hot", and a minimum count hides noise.
 Windows: 1h vs. previous 24h, 24h vs. previous 7 days, 7d vs. previous 4 weeks. Until enough
-history exists, the dashboard says so: baselines are near 0 and the score mostly follows the count.
+history exists, the news UI says so: baselines are near 0 and the score mostly follows the count.
 
 ### Stories
 
@@ -202,9 +201,9 @@ docker compose start consumer
 
 **Troubleshooting**
 
-- *Port already in use*: change `POSTGRES_PORT`, `DASHBOARD_PORT`, `AIRFLOW_PORT` or
+- *Port already in use*: change `POSTGRES_PORT`, `WEB_PORT`, `AIRFLOW_PORT` or
   `KAFKA_PORT` in `.env`.
-- *Services restarting or very slow*: Docker probably has too little memory (needs ~3 GB).
+- *Services restarting or very slow*: Docker probably has too little memory (needs ~3.5 GB).
 - *Disk full*: `docker builder prune` removes build cache. Don't use Docker Desktop's
   "Clean / Purge data": it also deletes the data volumes.
 - *Kafka volume looks big (1 GB+) in Docker Desktop*: Kafka preallocates sparse index files;
@@ -238,12 +237,11 @@ make ingest-direct  # fetch and write straight to Postgres, no Kafka
 make ingest         # fetch and publish to Kafka (stack running)
 make consume        # run the consumer on your machine (stop the container first)
 make web            # news UI + API on your machine (http://localhost:8000)
-make dashboard      # Streamlit on your machine
 ```
 
 Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, producer, consumer),
-`src/process` (cleaning, keywords, trend score), `src/db` (schema, writes, dashboard queries),
-`src/web` (JSON API and front end), `src/dashboard` (Streamlit, health rules), `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
+`src/process` (cleaning, keywords, trend score), `src/db` (schema, writes, read queries),
+`src/web` (JSON API, front end, pipeline health rules), `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
 
 ## Limitations
 

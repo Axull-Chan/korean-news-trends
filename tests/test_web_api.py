@@ -23,7 +23,14 @@ def client(monkeypatch):
     monkeypatch.setattr(
         q,
         "pipeline_status",
-        lambda: {"updated_at": NOW, "last_message_at": NOW, "lag": 0, "dlq_total": 0},
+        lambda: {
+            "updated_at": NOW,
+            "last_message_at": NOW,
+            "lag": 0,
+            "dlq_total": 0,
+            "processed_total": 884,
+            "inserted_total": 30,
+        },
     )
     monkeypatch.setattr(
         q,
@@ -101,6 +108,10 @@ def test_trends_returns_rising_top_and_sparklines(client):
     assert body["spark_step_seconds"] == 3 * 3600
 
 
+def test_keyword_search_accepts_30_days(client):
+    assert client.get("/api/keyword", params={"kw": "평택", "window": "30d"}).status_code == 200
+
+
 def test_keyword_keeps_titles_as_plain_data(client):
     body = client.get("/api/keyword", params={"kw": "평택"}).json()
     assert body["articles"][0]["title"] == "<b>평택</b>"  # escaping is the front end's job
@@ -109,12 +120,22 @@ def test_keyword_keeps_titles_as_plain_data(client):
 
 
 def test_health_and_overview(client):
-    assert client.get("/api/health").json()["level"] == "ok"
+    health = client.get("/api/health").json()
+    assert health["level"] == "ok"
+    assert (health["processed"], health["inserted"]) == (884, 30)
     assert client.get("/api/overview").json()["articles"] == 10
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/stories?window=2h", "/api/trends?limit=0", "/api/keyword", "/api/suggest?q="]
+    "path",
+    [
+        "/api/stories?window=2h",
+        "/api/trends?limit=0",
+        "/api/trends?smoothing=0",
+        "/api/keyword",
+        "/api/keyword?kw=x&window=1h",
+        "/api/suggest?q=",
+    ],
 )
 def test_bad_parameters_are_rejected(client, path):
     assert client.get(path).status_code == 422
@@ -123,7 +144,11 @@ def test_bad_parameters_are_rejected(client, path):
 def test_front_end_is_served(client):
     page = client.get("/")
     assert page.status_code == 200 and "app.js" in page.text
-    assert client.get("/app.js").status_code == 200
+    script = client.get("/app.js")
+    assert script.status_code == 200
+    assert script.headers["cache-control"] == "no-cache"  # updates show up without a hard reload
+    again = client.get("/app.js", headers={"If-None-Match": script.headers["etag"]})
+    assert again.status_code == 304
 
 
 def test_cache_returns_same_result_until_cleared(monkeypatch):

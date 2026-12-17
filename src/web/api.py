@@ -1,7 +1,7 @@
 """JSON API for the HTML/JS front end in ./static (served by the same app).
 
-Reuses the dashboard's building blocks (queries, trend score, story grouping, health
-rules), so both UIs show the same numbers. Results are cached for CACHE_SECONDS.
+Builds on the shared pieces (queries, trend score, story grouping, health rules in
+web/health.py). Results are cached for CACHE_SECONDS.
 
 Run: uvicorn web.api:app  (docker compose service "web")
 """
@@ -16,17 +16,19 @@ from typing import Literal
 from fastapi import FastAPI, Query
 from fastapi.staticfiles import StaticFiles
 
-from dashboard.health import newest_backup, pipeline_health, stale_sources
 from db import queries
 from process.keywords import extract_keywords
 from process.stories import group_stories
 from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
+from web.health import newest_backup, pipeline_health, stale_sources
 
 CACHE_SECONDS = 60
 BACKUP_DIR = Path(os.getenv("BACKUP_DIR", "backups"))
 STATIC_DIR = Path(__file__).parent / "static"
 
 Window = Literal["1h", "24h", "7d"]
+SearchRange = Literal["24h", "7d", "30d"]
+SEARCH_RANGES = {"24h": timedelta(days=1), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 # window -> (length, previous windows for the trend baseline, sparkline step, steps)
 WINDOWS: dict[str, tuple[timedelta, int, timedelta, int]] = {
     "1h": (timedelta(hours=1), 24, timedelta(minutes=30), 24),  # spark: last 12 h
@@ -102,6 +104,8 @@ def health() -> dict:
         "level": level,
         "message": message,
         "lag": status["lag"] if status else None,
+        "processed": status["processed_total"] if status else None,
+        "inserted": status["inserted_total"] if status else None,
         "last_batch": iso(status["last_message_at"]) if status else None,
         "dlq": status["dlq_total"] if status else None,
         "last_backup": iso(last_backup),
@@ -206,8 +210,8 @@ def trends(
 
 @app.get("/api/keyword")
 @cached()
-def keyword(kw: str = Query(..., min_length=1, max_length=50), window: Window = "7d") -> dict:
-    since = datetime.now(UTC) - WINDOWS[window][0]
+def keyword(kw: str = Query(..., min_length=1, max_length=50), window: SearchRange = "7d") -> dict:
+    since = datetime.now(UTC) - SEARCH_RANGES[window]
     return {
         "keyword": kw,
         "window": window,
@@ -234,4 +238,14 @@ def ping() -> dict:
 
 
 # Front end: index.html, app.js, style.css (no build step). Mounted last so /api wins.
-app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+class RevalidatedStaticFiles(StaticFiles):
+    """Browsers must check for a newer file on every load (a cheap 304 when unchanged),
+    so a rebuilt front end shows up without a hard reload."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", RevalidatedStaticFiles(directory=STATIC_DIR, html=True), name="static")

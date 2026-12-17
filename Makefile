@@ -1,4 +1,4 @@
-.PHONY: web init backup restore-check integration rebuild-keywords setup up db down logs ingest ingest-direct consume dlq ingest-docker top counts dashboard test lint fmt psql
+.PHONY: web init backup restore-check integration rebuild-keywords setup up db down logs ingest ingest-direct consume dlq ingest-docker top counts test lint fmt psql
 
 PSQL = docker compose exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
@@ -70,5 +70,3 @@ fmt:
 web:              ## news UI + API on http://localhost:8000 (stop the web container first)
 	uv run uvicorn web.api:app --port 8000 --reload
 
-dashboard:        ## Streamlit dashboard on http://localhost:8501
-	uv run streamlit run src/dashboard/app.py

@@ -20,6 +20,10 @@ const OUTLET_COLOURS = {
 
 const state = {
   window: localStorage.getItem("window") || "24h",
+  // trend settings (Trends page); same defaults as process/trend.py
+  minCount: Number(localStorage.getItem("minCount")) || 3,
+  smoothing: Number(localStorage.getItem("smoothing")) || 1,
+  searchRange: localStorage.getItem("searchRange") || "7d",
   expanded: new Set(), // story titles whose full article list is open
 };
 
@@ -78,7 +82,7 @@ function sparkline(values, width = 104, height = 30) {
 }
 
 function windowLabel(w) {
-  return { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days" }[w];
+  return { "1h": "last hour", "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" }[w];
 }
 
 // ---------- health (top bar) ----------
@@ -96,6 +100,7 @@ async function loadHealth() {
       h("dl", {},
         h("dt", {}, "Last batch"), h("dd", {}, `${fmt(hl.last_batch)} (${ago(hl.last_batch)})`),
         h("dt", {}, "Waiting in Kafka"), h("dd", {}, hl.lag ?? "–"),
+        h("dt", {}, "Since consumer start"), h("dd", {}, hl.processed === null ? "–" : `${hl.processed.toLocaleString()} messages, ${hl.inserted.toLocaleString()} new articles`),
         h("dt", {}, "In the DLQ"), h("dd", {}, hl.dlq ?? "–"),
         h("dt", {}, "Last backup"), h("dd", {}, hl.last_backup ? `${fmt(hl.last_backup)} (${ago(hl.last_backup)})` : "none yet"),
         h("dt", {}, "Quietest outlets"), h("dd", {}, hl.quietest.map((q) => `${q.name} ${ago(q.last_new)}`).join(" · ")))));
@@ -172,10 +177,12 @@ function trendCard(t, showScore = true) {
 }
 
 async function storiesPage() {
-  const [stories, trends] = await Promise.all([
+  const [stories, trends, overview] = await Promise.all([
     api("/api/stories", { window: state.window, limit: 15 }),
     api("/api/trends", { window: state.window, limit: 8 }),
+    api("/api/overview"),
   ]);
+  if (!overview.articles) return firstRunNotice();
   return h("div", { class: "split" },
     h("section", {},
       h("div", { class: "section-head" },
@@ -190,6 +197,46 @@ async function storiesPage() {
       h("div", { class: "stack" }, trends.rising.map((t) => trendCard(t)))));
 }
 
+function firstRunNotice() {
+  return h("div", { class: "empty" },
+    "No articles yet. The first fetch runs at the next 10-minute mark (…:00, …:10, …); this page updates by itself a minute after that.");
+}
+
+function stat(label, value) {
+  return h("div", { class: "stat" }, h("div", { class: "muted" }, label), h("div", { class: "stat-value" }, value));
+}
+
+function trendControls() {
+  const minInput = h("input", { type: "range", min: "1", max: "20", step: "1", value: state.minCount, "aria-label": "Minimum mentions" });
+  const minOut = h("b", {}, String(state.minCount));
+  const smoothInput = h("input", { type: "number", min: "0.1", max: "20", step: "0.5", value: state.smoothing, "aria-label": "Smoothing" });
+  let timer;
+  const apply = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const s = Number(smoothInput.value);
+      if (!(s > 0)) return; // ignore empty or 0 while typing
+      state.minCount = Number(minInput.value);
+      state.smoothing = s;
+      localStorage.setItem("minCount", state.minCount);
+      localStorage.setItem("smoothing", state.smoothing);
+      state.controlsOpen = true;
+      render();
+    }, 300);
+  };
+  minInput.addEventListener("input", () => { minOut.textContent = minInput.value; apply(); });
+  smoothInput.addEventListener("input", apply);
+  return h("details", { class: "controls", open: state.controlsOpen || false, ontoggle: (e) => { state.controlsOpen = e.currentTarget.open; } },
+    h("summary", {}, `Trend settings · min. ${state.minCount} mentions · smoothing ${state.smoothing}`),
+    h("div", { class: "controls-body" },
+      h("label", {}, "Minimum mentions ", minInput, " ", minOut,
+        h("span", { class: "muted" }, " Keywords with fewer articles in the window are ignored (noise).")),
+      h("label", {}, "Smoothing ", smoothInput,
+        h("span", { class: "muted" }, " Added to both sides of the ratio. Higher = small counts spike less.")),
+      h("div", { class: "muted" },
+        `Trend score = (articles in the ${windowLabel(state.window)} + smoothing) ÷ (average of the previous windows + smoothing). 1.0 = usual level, 3.0 = three times usual.`)));
+}
+
 function historyNotice(trends) {
   if (trends.windows_with_data >= trends.previous_windows / 2) return null;
   return h("div", { class: "notice" },
@@ -199,9 +246,19 @@ function historyNotice(trends) {
 // ---------- trends page ----------
 
 async function trendsPage() {
-  const t = await api("/api/trends", { window: state.window, limit: 24 });
+  const [t, o] = await Promise.all([
+    api("/api/trends", { window: state.window, limit: 24, min_count: state.minCount, smoothing: state.smoothing }),
+    api("/api/overview"),
+  ]);
+  if (!o.articles) return firstRunNotice();
   const step = t.spark_step_seconds >= 86400 ? `${t.spark_step_seconds / 86400}-day` : t.spark_step_seconds >= 3600 ? `${t.spark_step_seconds / 3600}-hour` : `${t.spark_step_seconds / 60}-minute`;
   return h("div", {},
+    h("div", { class: "stats" },
+      stat("Articles stored", o.articles.toLocaleString()),
+      stat("Published in last 24 h", o.last_24h.toLocaleString()),
+      stat("Sources", o.sources),
+      stat("Last fetch (KST)", fmt(o.last_fetch))),
+    trendControls(),
     historyNotice(t),
     h("div", { class: "section-head" }, h("h2", {}, `Rising · ${windowLabel(state.window)} vs. usual`), h("span", { class: "muted" }, `Sparklines in ${step} steps`)),
     h("div", { class: "grid" }, t.rising.map((x) => trendCard(x))),
@@ -212,7 +269,7 @@ async function trendsPage() {
 // ---------- search page ----------
 
 function barChart(hourly, windowName) {
-  const hours = { "1h": 1, "24h": 24, "7d": 168 }[windowName];
+  const hours = { "24h": 24, "7d": 168, "30d": 720 }[windowName];
   const now = new Date(); now.setMinutes(0, 0, 0);
   const counts = new Map(hourly.map((r) => [new Date(r.hour).getTime(), r.count]));
   const series = [];
@@ -263,12 +320,18 @@ async function searchPage(params) {
   if (!kw) {
     return h("div", {}, bar, h("div", { class: "empty" }, "Type a keyword to see how often it appears over time and which articles mention it."));
   }
-  const w = state.window === "1h" ? "24h" : state.window; // an hourly chart of one hour is one bar
+  const w = state.searchRange;
   const d = await api("/api/keyword", { kw, window: w });
+  const range = h("div", { class: "segmented", role: "radiogroup", "aria-label": "Search range" },
+    ["24h", "7d", "30d"].map((r) => h("button", {
+      type: "button", role: "radio", "aria-checked": String(r === w),
+      onclick: () => { state.searchRange = r; localStorage.setItem("searchRange", r); render(); },
+    }, r)));
   const total = d.hourly.reduce((a, r) => a + r.count, 0);
   return h("div", {}, bar,
     h("div", { class: "card" },
-      h("div", { class: "section-head" }, h("h2", {}, `${kw} · articles per hour`), h("span", { class: "muted" }, `${total} in the ${windowLabel(w)}`)),
+      h("div", { class: "section-head" }, h("h2", {}, `${kw} · articles per hour`),
+        h("span", { class: "range-row" }, h("span", { class: "muted" }, `${total} in the ${windowLabel(w)}`), range)),
       total ? barChart(d.hourly, w) : h("div", { class: "empty" }, "No articles with this keyword in this window.")),
     d.articles.length ? h("div", { class: "card others", style: "margin-top:12px;border-top:1px solid var(--border)" },
       h("div", { class: "section-head" }, h("h2", {}, "Articles"), h("span", { class: "muted" }, "newest first, max 100")),

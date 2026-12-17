@@ -59,7 +59,7 @@ def save_articles(conn: psycopg.Connection, articles: list[Article]) -> int:
 
 
 def save_pipeline_status(conn: psycopg.Connection, consumer: str, **s) -> None:
-    """One row per consumer group; the dashboard's pipeline panel reads it."""
+    """One row per consumer group; the web UI's pipeline status reads it."""
     with conn.transaction():
         conn.execute(
             UPSERT_STATUS,

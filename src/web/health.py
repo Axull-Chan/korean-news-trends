@@ -1,4 +1,4 @@
-"""Traffic-light rules for the dashboard's Pipeline health panel (no Streamlit here)."""
+"""Traffic-light rules for the pipeline status shown in the web UI (dot and panel)."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta

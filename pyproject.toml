@@ -15,13 +15,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-# Only the dashboard needs these; the Airflow image skips them to stay small
-dashboard = [
-    "pandas==3.1.2",
-    "plotly==7.2.0",
-    "streamlit==1.68.0",
-]
-# The HTML/JS front end and its JSON API (src/web)
+# The HTML/JS front end and its JSON API (src/web); the Airflow image skips these
 web = [
     "fastapi==0.168.1",
     "uvicorn==0.58.0",
@@ -32,7 +26,7 @@ dev = [
 ]
 
 [tool.uv]
-default-groups = ["dev", "dashboard", "web"]
+default-groups = ["dev", "web"]
 
 [project.scripts]
 news-ingest = "ingest.run:main"
@@ -44,7 +38,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ingest", "src/process", "src/db", "src/dashboard", "src/stream", "src/web"]
+packages = ["src/ingest", "src/process", "src/db", "src/stream", "src/web"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

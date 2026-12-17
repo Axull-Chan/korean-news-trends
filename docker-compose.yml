@@ -1,6 +1,5 @@
 # Fresh start:  cp .env.example .env && docker compose up
 # News UI:      http://localhost:8000   (HTML/JS front end, src/web)
-# Dashboard:    http://localhost:8501   (Streamlit)
 # Airflow UI:   http://localhost:8080   (login from .env: AIRFLOW_ADMIN_USER / _PASSWORD)
 #
 # Ports are bound to 127.0.0.1: reachable from this computer only, not your Wi-Fi.
@@ -76,7 +75,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # The HTML/JS front end and its JSON API (src/web). Same image as the dashboard.
+  # The news UI: HTML/JS front end and its JSON API (src/web)
   web:
     <<: *app
     volumes:
@@ -92,30 +91,6 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/ping', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      start_period: 20s
-      retries: 3
-
-  dashboard:
-    <<: *app
-    volumes:
-      - ./backups:/backups:ro  # only to show the age of the newest backup
-    environment:
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      BACKUP_DIR: /backups
-    command:
-      ["streamlit", "run", "src/dashboard/app.py",
-       "--server.address=0.0.0.0", "--server.port=8501"]
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
-    healthcheck:
-      # The slim image has no curl, so use Python to hit Streamlit's health endpoint
-      test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
       interval: 10s
       timeout: 5s
       start_period: 20s

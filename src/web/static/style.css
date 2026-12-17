@@ -134,3 +134,14 @@ a.chip:hover { color: var(--text); }
 
 .footer { color: var(--muted); font-size: 12px; padding-bottom: 40px; }
 .footer a { margin-left: 8px; }
+
+/* trends page: overview numbers and settings */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.stat { background: var(--chip); border-radius: var(--radius); padding: 10px 14px; }
+.stat-value { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.controls { margin-bottom: 16px; font-size: 13px; }
+.controls summary { cursor: pointer; color: var(--muted); }
+.controls-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 2px 2px; }
+.controls input[type="range"] { vertical-align: middle; width: 180px; accent-color: var(--accent); }
+.controls input[type="number"] { width: 70px; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--card); color: var(--text); }
+.range-row { display: flex; align-items: center; gap: 10px; }

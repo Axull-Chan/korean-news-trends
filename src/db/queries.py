@@ -1,4 +1,4 @@
-"""Read-only queries used by the dashboard."""
+"""Read-only queries used by the web API (src/web/api.py)."""
 
 from collections import defaultdict
 from datetime import datetime

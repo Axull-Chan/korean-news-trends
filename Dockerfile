@@ -1,4 +1,4 @@
-# One image for every Python service (ingest, dashboard; later the Kafka consumer).
+# One image for every Python service (ingest, the Kafka consumer, the web UI).
 # docker-compose.yml picks what to run with `command:`.
 
 FROM ghcr.io/astral-sh/uv:0.13.16 AS uv
@@ -15,9 +15,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# 1) Dependencies only (runtime + dashboard group, no dev tools). This layer is cached
+# 1) Dependencies only (runtime + web group, no dev tools). This layer is cached
 #    until pyproject.toml / uv.lock change, so editing code does not re-download
-#    kiwipiepy, streamlit, etc. uv's download cache lives in a build cache mount,
+#    kiwipiepy, fastapi, etc. uv's download cache lives in a build cache mount,
 #    not in the image (that alone saved ~1 GB).
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -26,7 +26,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # 2) Our code
 COPY src ./src
 COPY sql ./sql
-COPY .streamlit ./.streamlit
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
