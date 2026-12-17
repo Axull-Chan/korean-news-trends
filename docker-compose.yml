@@ -156,7 +156,7 @@ services:
         }
         topic news.raw 6 retention.ms=86400000,retention.bytes=89478485,segment.bytes=16777216,segment.ms=3600000
         topic news.raw.dlq 1 retention.ms=604800000,retention.bytes=67108864,segment.ms=3600000
-        $$bin/kafka-topics.sh --bootstrap-server $$bs --describe --topic news.raw --topic news.raw.dlq
+        $$bin/kafka-topics.sh --bootstrap-server $$bs --describe --topic 'news\.raw.*'
     depends_on:
       kafka:
         condition: service_healthy

@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import datetime
 
+import psycopg
 from psycopg.rows import dict_row
 
 from db.connection import connect
@@ -85,3 +86,15 @@ def keyword_suggestions(text: str, limit: int = 10) -> list[dict]:
 def overview() -> dict:
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(OVERVIEW).fetchone()
+
+
+PIPELINE_STATUS = "SELECT * FROM pipeline_status ORDER BY updated_at DESC LIMIT 1"
+
+
+def pipeline_status() -> dict | None:
+    """Latest consumer status, or None if the consumer has never run."""
+    with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+        try:
+            return cur.execute(PIPELINE_STATUS).fetchone()
+        except psycopg.errors.UndefinedTable:  # schema from before Phase 5
+            return None

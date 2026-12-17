@@ -1,6 +1,7 @@
 # Phase 5 plan: Kafka between fetching and processing
 
-Status: draft for review. Nothing built yet.
+Status: built (2026-12-17). Failure drills passed: Postgres down 5 min, consumer stopped,
+malformed messages -> DLQ.
 
 ## Goal
 

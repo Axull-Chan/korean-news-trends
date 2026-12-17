@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from dashboard.health import pipeline_health
 from db import queries
 from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
 
@@ -55,6 +56,11 @@ def load_hourly(keyword: str, since: datetime) -> pd.DataFrame:
     # hours with no mentions are 0, not missing, so the line drops to the floor
     series = counts.reindex(hours, fill_value=0)
     return pd.DataFrame({"hour": series.index.tz_convert(KST), "articles": series.values})
+
+
+@st.cache_data(ttl=15)
+def load_pipeline_status() -> dict | None:
+    return queries.pipeline_status()
 
 
 @st.cache_data(ttl=CACHE_SECONDS)
@@ -109,7 +115,27 @@ def sidebar() -> tuple[str, int, float]:
     )
     if st.sidebar.button("Refresh data"):
         st.cache_data.clear()
+    pipeline_panel()
     return window, min_count, smoothing
+
+
+def pipeline_panel() -> None:
+    """Collapsed by default: for whoever runs the pipeline, not for readers."""
+    status = load_pipeline_status()
+    level, message = pipeline_health(status, datetime.now(UTC))
+    icon = {"ok": "🟢", "warning": "🟡", "error": "🔴"}[level]
+    with st.sidebar.expander(f"{icon} Pipeline health", expanded=level == "error"):
+        st.write(message)
+        if status:
+            last = status["last_message_at"]
+            last_kst = pd.Timestamp(last).tz_convert(KST).strftime("%m-%d %H:%M") if last else "—"
+            lag = status["lag"] if status["lag"] is not None else "?"
+            st.markdown(
+                f"- Waiting in Kafka: **{lag}**\n"
+                f"- Last batch (KST): **{last_kst}**\n"
+                f"- Since consumer start: {status['processed_total']:,} messages, "
+                f"{status['inserted_total']:,} new articles, {status['dlq_total']} to DLQ"
+            )
 
 
 def header() -> None:

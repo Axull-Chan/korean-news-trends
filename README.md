@@ -9,18 +9,28 @@ Needs only Docker.
 
 ```bash
 cp .env.example .env      # change the password if you like
-docker compose up         # Postgres + one ingestion run + dashboard
+docker compose up -d      # everything below; Airflow fetches every 10 minutes
 ```
 
-Open http://localhost:8501. The first build takes ~2 minutes.
+Dashboard: http://localhost:8501 · Airflow: http://localhost:8080 (login in `.env`).
+The first build takes a few minutes. All ports listen on 127.0.0.1 only.
 
-What runs:
+```
+Airflow (every 10 min, one task per source)  ->  Kafka news.raw  ->  consumer  ->  Postgres  ->  dashboard
+                                                       |
+                                     unprocessable ->  news.raw.dlq
+```
 
-| Service     | What it does                                        |
-|-------------|-----------------------------------------------------|
-| `postgres`  | Stores articles and keywords (data kept in a volume) |
-| `ingest`    | Fetches all feeds once, then exits                   |
-| `dashboard` | Streamlit app on port 8501                           |
+| Service      | What it does                                                         |
+|--------------|----------------------------------------------------------------------|
+| `postgres`   | Articles, keywords, pipeline status (and Airflow's own database)     |
+| `airflow-*`  | Schedules fetching; a failing feed only fails and retries its own task |
+| `kafka`      | Holds raw feed items for 24 h, so nothing is lost if Postgres is down |
+| `consumer`   | Cleans, dedupes, extracts keywords, writes to Postgres               |
+| `dashboard`  | Streamlit app; sidebar "Pipeline health" shows consumer lag and DLQ  |
+| `ingest`     | Manual one-off fetch: `docker compose run --rm ingest`               |
+
+Useful: `make dlq` shows messages the consumer rejected, `make logs` follows all logs.
 
 ### Local development (optional)
 
@@ -29,7 +39,8 @@ Needs Python 3.11/3.12 and [uv](https://docs.astral.sh/uv/).
 ```bash
 make setup        # install deps into .venv
 make db           # start only Postgres
-make ingest       # run ingestion on your machine
+make ingest       # fetch on your machine, publish to Kafka (stack running)
+make ingest-direct # fetch and write straight to Postgres, no Kafka
 make dashboard    # run Streamlit on your machine
 make test lint    # tests and linter
 make top          # top 20 keywords in SQL

@@ -29,7 +29,7 @@ consume:          ## run the Kafka consumer on your machine (stop the container 
 
 dlq:              ## show messages the consumer could not process
 	docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
-	  --topic news.raw.dlq --from-beginning --timeout-ms 5000 --property print.headers=true
+	  --topic news.raw.dlq --from-beginning --timeout-ms 5000 --formatter-property print.headers=true
 
 ingest-docker:    ## run ingestion in a container
 	docker compose run --rm ingest
