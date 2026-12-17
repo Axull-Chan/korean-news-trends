@@ -1,16 +1,19 @@
 """Streamlit dashboard.  Run:  make dashboard  (or: uv run streamlit run src/dashboard/app.py)"""
 
+import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from dashboard.health import pipeline_health, stale_sources
+from dashboard.health import newest_backup, pipeline_health, stale_sources
 from db import queries
 from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
 
 KST = "Asia/Seoul"
+BACKUP_DIR = Path(os.getenv("BACKUP_DIR", "backups"))  # /backups in Docker, ./backups locally
 CACHE_SECONDS = 60
 
 # label -> (window length, how many previous windows form the baseline)
@@ -129,7 +132,8 @@ def pipeline_panel() -> None:
     status = load_pipeline_status()
     now = datetime.now(UTC)
     freshness = load_source_freshness()
-    level, message = pipeline_health(status, now, stale_sources(freshness, now))
+    last_backup = newest_backup(BACKUP_DIR, os.getenv("POSTGRES_DB", "news"))
+    level, message = pipeline_health(status, now, stale_sources(freshness, now), last_backup)
     icon = {"ok": "🟢", "warning": "🟡", "error": "🔴"}[level]
     with st.sidebar.expander(f"{icon} Pipeline health", expanded=level == "error"):
         st.write(message)
@@ -145,6 +149,11 @@ def pipeline_panel() -> None:
                 f"{status['inserted_total']:,} new articles"
                 f"\n- In the DLQ (kept 7 days): **{dlq}**"
             )
+        if last_backup:
+            backup_kst = pd.Timestamp(last_backup).tz_convert(KST).strftime("%m-%d %H:%M")
+            st.markdown(f"- Last backup (KST): **{backup_kst}**")
+        else:
+            st.markdown("- Last backup: **none yet** (nightly at 03:00 KST, or `make backup`)")
         quiet = sorted(freshness, key=lambda r: r["last_new"])[:3]
         if quiet:
             st.caption(

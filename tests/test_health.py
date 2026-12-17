@@ -69,3 +69,28 @@ def test_stale_shows_as_warning_after_consumer_checks():
     # a dead consumer is still the more important message
     dead = status(updated_at=NOW - timedelta(minutes=10))
     assert pipeline_health(dead, NOW, stale)[0] == "error"
+
+
+# ---------- backups ----------
+
+import os  # noqa: E402
+
+from dashboard.health import newest_backup  # noqa: E402
+
+
+def test_newest_backup_ignores_half_written_and_other_files(tmp_path):
+    assert newest_backup(tmp_path, "news") is None
+    old, new = tmp_path / "news_20261215T180000Z.dump", tmp_path / "news_20261216T180000Z.dump"
+    for f, t in [(old, 1_000), (new, 2_000)]:
+        f.write_bytes(b"x")
+        os.utime(f, (t, t))
+    (tmp_path / ".news_20261217T180000Z.dump.partial").write_bytes(b"x")
+    (tmp_path / "airflow_20261217T180000Z.dump").write_bytes(b"x")
+    assert newest_backup(tmp_path, "news") == datetime.fromtimestamp(2_000, tz=UTC)
+
+
+def test_old_backup_warns_but_no_backup_yet_does_not():
+    assert pipeline_health(status(), NOW, last_backup=None)[0] == "ok"
+    assert pipeline_health(status(), NOW, last_backup=NOW - timedelta(hours=20))[0] == "ok"
+    level, msg = pipeline_health(status(), NOW, last_backup=NOW - timedelta(hours=50))
+    assert level == "warning" and "50 h old" in msg

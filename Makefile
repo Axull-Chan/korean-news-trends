@@ -1,4 +1,4 @@
-.PHONY: init integration rebuild-keywords setup up db down logs ingest ingest-direct consume dlq ingest-docker top counts dashboard test lint fmt psql
+.PHONY: init backup restore-check integration rebuild-keywords setup up db down logs ingest ingest-direct consume dlq ingest-docker top counts dashboard test lint fmt psql
 
 PSQL = docker compose exec -T postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
@@ -28,6 +28,12 @@ ingest-direct:    ## fetch and write straight to Postgres, no Kafka (needs `make
 
 consume:          ## run the Kafka consumer on your machine (stop the container one first)
 	uv run news-consume
+
+backup:           ## back up both databases to ./backups now (also runs nightly in Airflow)
+	docker compose exec airflow-scheduler bash /opt/news/scripts/backup.sh
+
+restore-check:    ## restore the newest backup into a throwaway database and compare counts
+	docker compose exec airflow-scheduler bash /opt/news/scripts/restore_check.sh
 
 rebuild-keywords: ## recompute all stored keywords (after editing stopwords), no refetch
 	docker compose run --rm --no-deps ingest news-rebuild-keywords

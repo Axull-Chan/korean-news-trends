@@ -1,7 +1,8 @@
 """Traffic-light rules for the dashboard's Pipeline health panel (no Streamlit here)."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 # The consumer writes its status at least every 30 s while it is alive
 STALE_AFTER_SECONDS = 120
@@ -16,6 +17,18 @@ BEHIND_LAG = 2000
 STALE_EXPECTED_ARTICLES = 6
 STALE_MIN_SILENCE = timedelta(minutes=30)  # never flag fast sources after a single empty run
 STALE_MIN_HISTORY = timedelta(hours=6)  # need some history to know the usual rate
+
+
+# Backups run nightly; a bit more than a day of slack before warning
+BACKUP_MAX_AGE = timedelta(hours=26)
+
+
+def newest_backup(backup_dir: Path, db: str) -> datetime | None:
+    """Time of the newest finished dump of `db` (written by scripts/backup.sh), or None."""
+    dumps = list(backup_dir.glob(f"{db}_*.dump"))  # half-written files start with "."
+    if not dumps:
+        return None
+    return datetime.fromtimestamp(max(p.stat().st_mtime for p in dumps), tz=UTC)
 
 
 @dataclass(frozen=True)
@@ -44,7 +57,10 @@ def stale_sources(rows: list[dict], now: datetime) -> list[StaleSource]:
 
 
 def pipeline_health(
-    status: dict | None, now: datetime, stale: list[StaleSource] = ()
+    status: dict | None,
+    now: datetime,
+    stale: list[StaleSource] = (),
+    last_backup: datetime | None = None,
 ) -> tuple[str, str]:
     """Return (level, message); level is "ok", "warning" or "error"."""
     if status is None:
@@ -63,4 +79,9 @@ def pipeline_health(
             for s in stale
         )
         return "warning", f"No new articles from {names}. The feed may be stuck on their side."
+    # No backup at all is normal on a fresh install (first one runs at 03:00 KST), so only
+    # an OLD backup is a warning: it means the nightly backup has stopped working.
+    if last_backup is not None and now - last_backup > BACKUP_MAX_AGE:
+        hours = (now - last_backup).total_seconds() / 3600
+        return "warning", f"Last backup is {hours:.0f} h old: check the news_backup DAG in Airflow."
     return "ok", "Pipeline healthy."

@@ -118,10 +118,32 @@ make dlq           # show messages the consumer rejected, with their errors
 make counts        # articles per source
 make top           # top 20 keywords of all time
 make psql          # SQL shell
+make backup        # back up both databases to ./backups now
+make restore-check # prove the newest backup restores (throwaway database)
 make rebuild-keywords  # recompute all stored keywords after editing stopwords
 docker compose down              # stop everything, keep all data
 docker compose down -v           # stop and DELETE all data (articles, Kafka, Airflow history)
 ```
+
+**Backups.** The `news_backup` DAG runs every night at 03:00 KST (18:00 UTC). It dumps the
+news database and Airflow's database to `./backups/` on your computer, outside Docker, so
+the files survive `docker compose down -v` and Docker Desktop resets. It keeps the newest 7
+of each, and after every backup restores the news dump into a throwaway database and checks
+the row counts. Each news dump is about 0.5 MB today and grows with the data. The Pipeline health panel shows the last backup
+time and turns yellow if it is more than 26 h old.
+
+To restore the news data (e.g. after the data volume was deleted), with the stack running:
+
+```bash
+docker compose stop consumer airflow-scheduler          # nothing writes while restoring
+docker compose exec -T postgres sh -c \
+  'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' \
+  < backups/news_YYYYMMDDTHHMMSSZ.dump                   # pick a file from ./backups
+docker compose start consumer airflow-scheduler
+```
+
+`--clean` replaces the current tables with the backup's, so anything stored after the
+backup is lost (Kafka still holds the last 24 h of raw items; see "Reprocess" below).
 
 **After editing stopwords** (`src/process/stopwords.txt`): `docker compose build` and
 `docker compose up -d` so the consumer uses the new list, then `make rebuild-keywords`
@@ -189,6 +211,8 @@ Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, produce
 - **Single Kafka broker, one copy of each message**: fine on one machine, not fault-tolerant.
 - **Noun extraction is word-level**: multi-word names can be split, and new slang may be missed.
   Stopwords are a hand-made list.
+- **Backups stay on this computer.** They protect against Docker mishaps, not against losing
+  the Mac; Time Machine or copying `./backups` elsewhere covers that.
 - **RSS gives only recent items**: there is no history from before the first run.
 - **The stale-feed warning is coarse**: it uses each source's average rate over up to 7 days,
   not time of day, so slow sources can trigger it during night-time lulls, and a short stall

@@ -33,6 +33,7 @@ RUN --mount=type=cache,target=/tmp/uv-cache,uid=50000 \
     uv sync --frozen --no-default-groups --no-install-project --python /usr/local/bin/python
 COPY --chown=airflow:0 src ./src
 COPY --chown=airflow:0 sql ./sql
+COPY --chown=airflow:0 scripts/backup.sh scripts/restore_check.sh ./scripts/
 RUN --mount=type=cache,target=/tmp/uv-cache,uid=50000 \
     uv sync --frozen --no-default-groups --python /usr/local/bin/python
 
