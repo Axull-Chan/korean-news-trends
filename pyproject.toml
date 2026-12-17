@@ -5,6 +5,7 @@ description = "Collects Korean news from public RSS feeds, extracts keywords and
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
+    "confluent-kafka==2.16.2",
     "feedparser==6.0.14",
     "httpx==0.29.0",
     "kiwipiepy==0.26.0",
@@ -29,13 +30,14 @@ default-groups = ["dev", "dashboard"]
 
 [project.scripts]
 news-ingest = "ingest.run:main"
+news-consume = "stream.consumer:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/ingest", "src/process", "src/db", "src/dashboard"]
+packages = ["src/ingest", "src/process", "src/db", "src/dashboard", "src/stream"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -13,6 +13,7 @@ x-app: &app
     # not localhost (localhost in a container means the container itself).
     POSTGRES_HOST: postgres
     POSTGRES_PORT: "5432"
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
   depends_on:
     postgres:
       condition: service_healthy
@@ -27,6 +28,7 @@ x-airflow: &airflow
     # Used by the ingest tasks (our app), same as the other app containers
     POSTGRES_HOST: postgres
     POSTGRES_PORT: "5432"
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     # Airflow's own settings (AIRFLOW__SECTION__KEY overrides airflow.cfg)
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__PARALLELISM: "4"  # max tasks at once: keeps memory use low
@@ -44,6 +46,8 @@ x-airflow: &airflow
   restart: unless-stopped
   depends_on: &airflow-depends
     airflow-init:
+      condition: service_completed_successfully
+    kafka-init:  # ingest tasks publish to Kafka
       condition: service_completed_successfully
 
 services:
@@ -85,11 +89,98 @@ services:
       retries: 3
 
   # Manual one-off run (Airflow does the scheduled runs):  docker compose run --rm ingest
+# It publishes to Kafka like the Airflow tasks; add --direct to bypass Kafka.
   ingest:
     <<: *app
     command: ["news-ingest"]
     restart: "no"
     profiles: ["manual"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+
+  # ---------- Kafka (Phase 5) ----------
+
+  # Single broker in KRaft mode (it is its own controller, no ZooKeeper).
+  kafka:
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # kafka:9092 for containers, localhost:9094 for Python on your machine
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,HOST://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,HOST://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # One broker, so every internal topic has one copy
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"  # topics come from kafka-init only
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m  # Docker has ~4 GB for the whole stack
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9094}:9094"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      start_period: 30s
+      retries: 10
+
+  # Creates the topics (or updates their settings), then exits. Safe to run every start.
+  #   news.raw:     6 partitions, keep 24 h and at most ~512 MB in total
+  #   news.raw.dlq: messages the consumer could not process, kept 7 days for inspection
+  # segment.* makes Kafka roll files hourly, so old data really is deleted after 24 h.
+  kafka-init:
+    image: apache/kafka:4.4.0
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        bin=/opt/kafka/bin; bs=kafka:9092
+        topic() {
+          $$bin/kafka-topics.sh --bootstrap-server $$bs --create --if-not-exists \
+            --topic "$$1" --partitions "$$2" --replication-factor 1
+          $$bin/kafka-configs.sh --bootstrap-server $$bs --alter --entity-type topics \
+            --entity-name "$$1" --add-config "$$3"
+        }
+        topic news.raw 6 retention.ms=86400000,retention.bytes=89478485,segment.bytes=16777216,segment.ms=3600000
+        topic news.raw.dlq 1 retention.ms=604800000,retention.bytes=67108864,segment.ms=3600000
+        $$bin/kafka-topics.sh --bootstrap-server $$bs --describe --topic news.raw --topic news.raw.dlq
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # news.raw -> clean -> keywords -> Postgres. Runs all the time.
+  consumer:
+    <<: *app
+    command: ["news-consume"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # The consumer touches this file every loop (at least every few seconds)
+      test: ["CMD", "python", "-c",
+             "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/consumer-heartbeat') > 60)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    # Let it finish the current batch and leave the consumer group cleanly
+    stop_grace_period: 30s
 
   # ---------- Airflow ----------
 
@@ -169,3 +260,4 @@ services:
 volumes:
   pgdata:
   airflow-logs:
+  kafka-data:

@@ -1,8 +1,9 @@
-"""One ingestion run: fetch RSS -> clean -> dedupe -> extract nouns -> store.
+"""One ingestion run: fetch RSS, then publish raw items to Kafka (default) or store directly.
 
 Usage:
-    news-ingest                  # all sources
-    news-ingest --source donga   # one source (this is what each Airflow task runs)
+    news-ingest                           # all sources -> Kafka topic news.raw
+    news-ingest --source donga            # one source (this is what each Airflow task runs)
+    news-ingest --direct                  # no Kafka: clean, extract keywords, write to Postgres
 """
 
 import argparse
@@ -15,8 +16,7 @@ from db.connection import apply_schema, connect
 from db.repository import save_articles
 from ingest.feeds import FEEDS, Feed
 from ingest.fetch import fetch_all
-from process.clean import clean_article, dedupe_by_summary, dedupe_by_url
-from process.keywords import extract_keywords
+from process.pipeline import process_raw
 
 log = logging.getLogger("ingest")
 
@@ -31,29 +31,25 @@ def feeds_for(source: str | None) -> list[Feed]:
     return selected
 
 
-def run(feeds: list[Feed]) -> dict:
+def run(feeds: list[Feed], direct: bool = False) -> dict:
     fetched_at = datetime.now(UTC)
     raw, errors = fetch_all(feeds)
+    stats = {"feeds": len(feeds), "failed_feeds": len(errors), "fetched": len(raw)}
 
-    cleaned = [a for r in raw if (a := clean_article(r, fetched_at)) is not None]
-    unique = dedupe_by_summary(dedupe_by_url(cleaned))
-    for a in unique:
-        a.keywords = extract_keywords(f"{a.title} {a.summary or ''}")
+    if direct:
+        unique = process_raw([(r, fetched_at) for r in raw])
+        inserted = 0
+        if unique:
+            with connect() as conn:
+                apply_schema(conn)
+                inserted = save_articles(conn, unique)
+        stats |= {"unique": len(unique), "inserted": inserted}
+    else:
+        # Imported here so --direct never loads the Kafka client
+        from stream.producer import publish
 
-    inserted = 0
-    if unique:
-        with connect() as conn:
-            apply_schema(conn)
-            inserted = save_articles(conn, unique)
+        stats["published"] = publish(raw, fetched_at) if raw else 0
 
-    stats = {
-        "feeds": len(feeds),
-        "failed_feeds": len(errors),
-        "fetched": len(raw),
-        "unique": len(unique),
-        "inserted": inserted,
-        "already_stored": len(unique) - inserted,
-    }
     log.info("done: %s", stats)
     return stats
 
@@ -61,11 +57,14 @@ def run(feeds: list[Feed]) -> dict:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--source", help="only ingest feeds of this source, e.g. yonhap")
+    parser.add_argument(
+        "--direct", action="store_true", help="skip Kafka and write to Postgres directly"
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     feeds = feeds_for(args.source)
-    stats = run(feeds)
+    stats = run(feeds, direct=args.direct)  # Kafka errors raise -> exit 1
     print(json.dumps(stats))  # last stdout line -> Airflow XCom
     # Fail (so Airflow retries) only if every selected feed failed.
     # A partial failure is logged as a warning and the good feeds are still stored.
