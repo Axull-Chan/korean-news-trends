@@ -71,7 +71,9 @@ the message headers, kept 7 days.
 strips HTML and bylines, normalises URLs (drops tracking parameters), drops photo-only posts,
 removes duplicates (same URL, or the same long summary from the same source, also against
 articles stored earlier), and extracts nouns with [kiwipiepy](https://github.com/bab2min/kiwipiepy)
-(pure Python, no Java), minus a stopword list (`src/process/stopwords.txt`).
+(pure Python, no Java), minus a stopword list (`src/process/stopwords.txt`). Nouns written
+together without a space are kept as one compound (인공지능, not 인공 + 지능; 정상회담,
+헌법재판소), with names inside a compound also kept on their own (트럼프 in 트럼프정부).
 It writes to Postgres and only then marks the messages as read in Kafka.
 
 **Dashboard.** "Top & trending" ranks keywords by count and by trend score for the last 1 h,
@@ -209,8 +211,10 @@ Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, produce
   (and restarts itself afterwards), so no fetching happens during the outage. A separate
   database server would avoid this at the cost of ~100 MB more memory.
 - **Single Kafka broker, one copy of each message**: fine on one machine, not fault-tolerant.
-- **Noun extraction is word-level**: multi-word names can be split, and new slang may be missed.
-  Stopwords are a hand-made list.
+- **Compounds split a broad topic**: 탄핵 articles are spread over 탄핵, 탄핵소추, 탄핵심판
+  and 탄핵소추안 rather than counted under one word. Summaries that lack spaces can glue
+  unrelated nouns together (rare, so they never reach the trend lists). Stopwords are a
+  hand-made list, and new slang may be missed.
 - **Backups stay on this computer.** They protect against Docker mishaps, not against losing
   the Mac; Time Machine or copying `./backups` elsewhere covers that.
 - **RSS gives only recent items**: there is no history from before the first run.

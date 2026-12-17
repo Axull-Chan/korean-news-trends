@@ -20,11 +20,14 @@ pg_restore --no-owner --exit-on-error --dbname="$check_db" "$latest"
 
 count() { psql -tAc "SELECT count(*) FROM $2" "$1"; }
 fail=0
-for table in articles article_keywords; do
-    restored="$(count "$check_db" "$table")"
-    live="$(count "$POSTGRES_DB" "$table")"
-    echo "$table: restored $restored, live now $live"
-    # Live data only grows after the backup, so restored must be > 0 and <= live
-    if [ "$restored" -eq 0 ] || [ "$restored" -gt "$live" ]; then fail=1; fi
-done
+restored="$(count "$check_db" articles)"
+live="$(count "$POSTGRES_DB" articles)"
+echo "articles: restored $restored, live now $live"
+# Articles are never deleted, so a good backup has > 0 and at most the live count
+if [ "$restored" -eq 0 ] || [ "$restored" -gt "$live" ]; then fail=1; fi
+# Keywords can legitimately shrink (make rebuild-keywords after a stopword change),
+# so only check that the backup contains them
+kw="$(count "$check_db" article_keywords)"
+echo "article_keywords: restored $kw"
+if [ "$kw" -eq 0 ]; then fail=1; fi
 [ "$fail" -eq 0 ] && echo "restore check OK" || { echo "restore check FAILED"; exit 1; }

@@ -140,3 +140,9 @@ MBN
 전환
 주관
 내부
+
+# photo credits of wire agencies ("/AFP연합뉴스")
+AFP
+EPA
+AP
+로이터
