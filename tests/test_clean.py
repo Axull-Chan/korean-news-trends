@@ -33,6 +33,15 @@ def test_empty_title_is_dropped():
     assert clean_article(RawArticle("s", " <b></b> ", None, "https://e.kr/1", None), NOW) is None
 
 
+def test_only_web_links_are_kept():
+    for url in ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "/news/1", ""]:
+        assert clean_article(RawArticle("s", "제목", None, url, None), NOW) is None, url
+    assert (
+        clean_article(RawArticle("s", "제목", None, "HTTP://e.kr/1", None), NOW).url
+        == "http://e.kr/1"
+    )
+
+
 def test_dedupe_keeps_first_per_url():
     a1 = clean_article(RawArticle("yonhap", "A", None, "https://e.kr/1?utm_source=x", None), NOW)
     a2 = clean_article(RawArticle("yonhap", "A again", None, "https://e.kr/1", None), NOW)

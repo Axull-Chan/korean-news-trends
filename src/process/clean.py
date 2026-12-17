@@ -70,6 +70,8 @@ def clean_article(raw: RawArticle, fetched_at: datetime) -> Article | None:
     title = clean_title(raw.title, raw.source)
     if not title or _PHOTO_TITLE_RE.match(title):
         return None
+    if urlsplit(raw.url.strip()).scheme.lower() not in ("http", "https"):
+        return None  # the UI links to it: never store javascript:, data: or relative links
     summary = strip_byline(clean_text(raw.summary))[:MAX_SUMMARY_CHARS] or None
     return Article(
         source=raw.source,

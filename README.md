@@ -79,7 +79,10 @@ It writes to Postgres and only then marks the messages as read in Kafka.
 
 **Web UI** (http://localhost:8000). **Stories** shows each news event as a card: the most
 typical headline, a coverage bar with one segment per outlet (width = its articles), the
-time span, and the other outlets' headlines ("Show all" lists every article, newest first).
+time span, and two other outlets' headlines. Its title opens the **story page**: a timeline
+with one lane per outlet (one dot per article; the first report is ringed), when the first
+outlet reported it and how long the others took, every headline grouped by outlet, and
+**related stories** from the last 7 days.
 Beside it, **rising keywords** with a growth badge (×N = N times the usual level, "new" when
 the usual level is 0) and a sparkline. **Trends** shows all rising and most-mentioned
 keywords, with the overview numbers (articles stored, last fetch) and the trend settings
@@ -132,6 +135,13 @@ over several rows of the keyword lists. The Stories tab groups the articles inst
 The thresholds were picked by reading every headline of the top stories on real data: on
 2026-12-17, the top 15 stories of the last 24 h held 105 articles, of which 3 did not belong.
 Grouping takes ~0.05 s; keyword extraction of the headlines up to ~1 s (cached 60 s).
+
+Stories have no stored id: they are regrouped from the headlines on every refresh, so a
+story page is addressed by one of its articles (`#/story?id=…`) and finds whichever story
+holds that article now. **Related stories** are the other stories of the last 7 days that
+share **at least two** story keywords, rarest shared words first; the page shows the shared
+words. One shared word is not enough: 탄핵 alone linked the 조희대 stories with a Philippine
+vice-president's impeachment, and 남성 linked a protest death with an exam-cheating case.
 
 ## Design decisions
 
@@ -256,7 +266,9 @@ Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, produce
 - **Stories are approximate**: a few articles join the wrong story through a common pair of
   words, two closely related reports can merge (반도체 호황 and 건설업 매출 감소, from the
   same statistics release), and a long-running topic appears as several stories, one per
-  development (헌재 평의, 대리인단, 전체판사회의 ...), not one "탄핵" story.
+  development (헌재 평의, 대리인단, 전체판사회의 ...), not one "탄핵" story; the story page's
+  related stories link them. Two words shared by chance still link unrelated stories now and
+  then (대통령 + 총리: summits with two different prime ministers).
 - **Backups stay on this computer.** They protect against Docker mishaps, not against losing
   the Mac; Time Machine or copying `./backups` elsewhere covers that.
 - **RSS gives only recent items**: there is no history from before the first run.

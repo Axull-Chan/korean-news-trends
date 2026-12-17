@@ -6,23 +6,27 @@ web/health.py). Results are cached for CACHE_SECONDS.
 Run: uvicorn web.api:app  (docker compose service "web")
 """
 
+import math
 import os
 import time
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
 from db import queries
 from process.keywords import extract_keywords
-from process.stories import group_stories
+from process.stories import Story, group_stories
 from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
 from web.health import newest_backup, pipeline_health, stale_sources
 
 CACHE_SECONDS = 60
+RELATED_MIN_SHARED = 2  # one shared word is not enough: 탄핵 alone links a Philippine impeachment
+RELATED_LIMIT = 6
 BACKUP_DIR = Path(os.getenv("BACKUP_DIR", "backups"))
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -120,48 +124,111 @@ def health() -> dict:
     }
 
 
+@cached()
+def grouping(window: str) -> dict:
+    """Every story in the window, plus what the story endpoints need to describe them."""
+    rows = queries.headlines(datetime.now(UTC) - WINDOWS[window][0])
+    keywords = {r["id"]: set(extract_keywords(r["title"])) for r in rows}
+    found = group_stories(keywords, {r["id"]: r["source"] for r in rows}, limit=len(rows))
+    return {
+        "by_id": {r["id"]: r for r in rows},
+        "stories": found,
+        # in how many headlines each word appears: rarer shared words say more
+        "df": Counter(k for kws in keywords.values() for k in kws),
+    }
+
+
+def article_json(a: dict) -> dict:
+    return {
+        "id": a["id"],
+        "title": a["title"],
+        "url": a["url"],
+        "source": a["source"],
+        "name": source_name(a["source"]),
+        "published_at": iso(a["published_at"]),
+    }
+
+
+def story_json(s: Story, by_id: dict) -> dict:
+    arts = [by_id[a] for a in s.article_ids]
+    per_source = Counter(a["source"] for a in arts)
+    return {
+        # a story has no stored id: it is named by its most typical article, and found
+        # again later by any of its articles (stories are regrouped on every refresh)
+        "id": arts[0]["id"],
+        "title": arts[0]["title"],
+        "url": arts[0]["url"],
+        "keywords": s.keywords[:6],
+        "article_count": len(arts),
+        "sources": [
+            {"source": src, "name": source_name(src), "count": n}
+            for src, n in sorted(per_source.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+        "first": iso(min(a["published_at"] for a in arts)),
+        "latest": iso(max(a["published_at"] for a in arts)),
+        "articles": [article_json(a) for a in arts],
+    }
+
+
 @app.get("/api/stories")
 @cached()
 def stories(window: Window = "24h", limit: int = Query(15, ge=1, le=50)) -> dict:
-    length = WINDOWS[window][0]
-    rows = queries.headlines(datetime.now(UTC) - length)
-    by_id = {r["id"]: r for r in rows}
-    found = group_stories(
-        {r["id"]: set(extract_keywords(r["title"])) for r in rows},
-        {r["id"]: r["source"] for r in rows},
-        limit=limit,
-    )
+    g = grouping(window)
+    return {
+        "window": window,
+        "headlines": len(g["by_id"]),
+        "stories": [story_json(s, g["by_id"]) for s in g["stories"][:limit]],
+    }
+
+
+def related_stories(story: Story, g: dict, exclude: set[int] = frozenset()) -> list[dict]:
+    """Other stories of the last 7 days that share at least two story keywords, strongest
+    link first. Shared words are returned so the page can say why a story is related."""
+    n = len(g["by_id"])
+    mine, own_articles = set(story.keywords), set(story.article_ids) | exclude
+    scored = []
+    for other in g["stories"]:
+        if own_articles & set(other.article_ids):
+            continue  # the same event, grouped a little differently in the 7-day window
+        shared = mine & set(other.keywords)
+        if len(shared) < RELATED_MIN_SHARED:
+            continue
+        weight = sum(math.log(n / g["df"][k]) for k in shared)
+        scored.append((weight, other, shared))
+    scored.sort(key=lambda t: (-t[0], t[1].article_ids[0]))
     out = []
-    for s in found:
-        arts = [by_id[a] for a in s.article_ids]
-        per_source: dict[str, int] = {}
-        for a in arts:
-            per_source[a["source"]] = per_source.get(a["source"], 0) + 1
-        out.append(
-            {
-                "title": arts[0]["title"],
-                "url": arts[0]["url"],
-                "keywords": s.keywords[:6],
-                "article_count": len(arts),
-                "sources": [
-                    {"source": src, "name": source_name(src), "count": n}
-                    for src, n in sorted(per_source.items(), key=lambda kv: (-kv[1], kv[0]))
-                ],
-                "first": iso(min(a["published_at"] for a in arts)),
-                "latest": iso(max(a["published_at"] for a in arts)),
-                "articles": [
-                    {
-                        "title": a["title"],
-                        "url": a["url"],
-                        "source": a["source"],
-                        "name": source_name(a["source"]),
-                        "published_at": iso(a["published_at"]),
-                    }
-                    for a in arts
-                ],
+    for _, other, shared in scored[:RELATED_LIMIT]:
+        item = story_json(other, g["by_id"])
+        del item["articles"]
+        item["shared"] = [k for k in other.keywords if k in shared]
+        out.append(item)
+    return out
+
+
+@app.get("/api/story")
+@cached()
+def story(id: int = Query(..., ge=0), window: Window = "24h") -> dict:
+    """The story containing article `id`: looked up in `window`, then in the last 7 days
+    (a story drops out of a short window as it ages)."""
+    for w in dict.fromkeys([window, "7d"]):
+        g = grouping(w)
+        found = next((s for s in g["stories"] if id in s.article_ids), None)
+        if found:
+            week = grouping("7d")
+            # the same event in the 7-day grouping: the story sharing the most articles (not
+            # the one holding article `id`, which may be a stray in a mixed story)
+            mine = set(found.article_ids)
+            overlap, in_week = max(
+                ((len(mine & set(s.article_ids)), s) for s in week["stories"]),
+                key=lambda t: t[0],
+                default=(0, found),
+            )
+            return {
+                "window": w,
+                "story": story_json(found, g["by_id"]),
+                "related": related_stories(in_week if overlap else found, week, exclude=mine),
             }
-        )
-    return {"window": window, "headlines": len(rows), "stories": out}
+    raise HTTPException(404, "This article is not part of a story in the last 7 days.")
 
 
 @app.get("/api/trends")

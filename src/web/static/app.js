@@ -1,7 +1,8 @@
 // Korean News Trends front end. Plain JavaScript, no framework, no build step.
-// Pages (hash routes): #/ stories · #/trends · #/search?kw=...
+// Pages (hash routes): #/ stories · #/story?id=... · #/trends · #/search?kw=...
 // Data comes from the JSON API in web/api.py. Everything from feeds (headlines,
-// keywords, outlet names) is inserted as text, never as HTML.
+// keywords, outlet names) is inserted as text, never as HTML, and article links are
+// only made for http(s) URLs.
 "use strict";
 
 const REFRESH_MS = 60_000;
@@ -24,7 +25,6 @@ const state = {
   minCount: Number(localStorage.getItem("minCount")) || 3,
   smoothing: Number(localStorage.getItem("smoothing")) || 1,
   searchRange: localStorage.getItem("searchRange") || "7d",
-  expanded: new Set(), // story titles whose full article list is open
 };
 
 // ---------- helpers ----------
@@ -56,13 +56,40 @@ async function api(path, params = {}) {
   const url = new URL(path, location.origin);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText}`), { status: res.status });
   return res.json();
+}
+
+/** Only web links: a feed must not be able to smuggle in a javascript: or data: URL. */
+const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
+
+/** A link to an article on the outlet's site (plain text if its URL is not a web link). */
+function articleLink(a, text = a.title, attrs = {}) {
+  const href = safeUrl(a.url);
+  return href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", ...attrs }, text) : h("span", attrs, text);
 }
 
 const fmt = (iso) => (iso ? KST.format(new Date(iso)) : "–");
 const fmtTime = (iso) => (iso ? KST_TIME.format(new Date(iso)) : "–");
 const keywordLink = (kw) => `#/search?kw=${encodeURIComponent(kw)}`;
+// window: look the story up in that window's grouping (related stories come from 7 days)
+const storyLink = (id, window) => `#/story?id=${encodeURIComponent(id)}${window ? `&window=${window}` : ""}`;
+const colour = (source) => OUTLET_COLOURS[source] || "#878787";
+
+const KST_DAY = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short" });
+/** "12. 17. 10:05–21:01", or "12. 16. 10:42 – 12. 17. 21:01" when it runs over two days */
+function timeSpan(first, latest) {
+  const sameDay = KST_DAY.format(new Date(first)) === KST_DAY.format(new Date(latest));
+  return sameDay ? `${fmt(first)}–${fmtTime(latest)}` : `${fmt(first)} – ${fmt(latest)}`;
+}
+
+function duration(ms) {
+  const min = Math.round(ms / 60000);
+  if (min < 60) return `${min} min`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 48) return min % 60 ? `${hrs} h ${min % 60} min` : `${hrs} h`;
+  return `${Math.round(hrs / 24)} days`;
+}
 
 function ago(iso) {
   if (!iso) return "never";
@@ -135,34 +162,33 @@ document.getElementById("window-switch").addEventListener("click", (e) => {
 
 // ---------- stories page ----------
 
+function coverageBar(s) {
+  return h("div", { class: "coverage", role: "img", "aria-label": s.sources.map((o) => `${o.name} ${o.count}`).join(", ") },
+    s.sources.map((o) => h("div", { title: `${o.name}: ${o.count}`, style: `flex:${o.count};background:${colour(o.source)}` })));
+}
+
+function legend(s) {
+  return h("div", { class: "legend" }, s.sources.map((o) =>
+    h("span", {}, h("span", { class: "swatch", style: `background:${colour(o.source)}` }), `${o.name} ${o.count}`)));
+}
+
 function storyCard(s, i) {
-  const open = state.expanded.has(s.title);
-  // closed: the two most typical other headlines; open: every other article, newest first
-  const shown = open
-    ? s.articles.slice(1).sort((a, b) => b.published_at.localeCompare(a.published_at))
-    : s.articles.slice(1, 3);
-  const coverage = h("div", { class: "coverage", role: "img", "aria-label": s.sources.map((o) => `${o.name} ${o.count}`).join(", ") },
-    s.sources.map((o) => h("div", { title: `${o.name}: ${o.count}`, style: `flex:${o.count};background:${OUTLET_COLOURS[o.source] || "#878787"}` })));
   return h("article", { class: "card" },
     h("div", { class: "chips" },
       i === 0 ? h("span", { class: "chip top" }, "Top story") : null,
       s.keywords.slice(0, 5).map((k) => h("a", { class: "chip", href: keywordLink(k) }, `#${k}`))),
-    h("h3", { class: "story-title" }, h("a", { href: s.url, target: "_blank", rel: "noopener noreferrer" }, s.title)),
-    coverage,
+    h("h3", { class: "story-title" }, h("a", { href: storyLink(s.id) }, s.title)),
+    coverageBar(s),
     h("div", { class: "meta" },
       h("span", {}, h("b", {}, `${s.sources.length} outlets`)),
-      h("span", { class: "muted" }, `${s.article_count} articles · ${fmtTime(s.first)}–${fmtTime(s.latest)} KST`)),
-    h("div", { class: "legend" }, s.sources.map((o) =>
-      h("span", {}, h("span", { class: "swatch", style: `background:${OUTLET_COLOURS[o.source] || "#878787"}` }), `${o.name} ${o.count}`))),
-    shown.length ? h("div", { class: "others" }, h("ul", {}, shown.map((a) =>
+      h("span", { class: "muted" }, `${s.article_count} articles · ${timeSpan(s.first, s.latest)} KST`)),
+    legend(s),
+    h("div", { class: "others" }, h("ul", {}, s.articles.slice(1, 3).map((a) =>
       h("li", {},
         h("span", { class: "src" }, a.name),
-        h("a", { href: a.url, target: "_blank", rel: "noopener noreferrer" }, a.title),
-        h("span", { class: "time" }, fmtTime(a.published_at)))))) : null,
-    s.articles.length > 3 ? h("button", {
-      class: "more", type: "button",
-      onclick: () => { open ? state.expanded.delete(s.title) : state.expanded.add(s.title); render(); },
-    }, open ? "Show less" : `Show all ${s.articles.length} articles`) : null);
+        articleLink(a),
+        h("span", { class: "time" }, fmtTime(a.published_at)))))),
+    h("a", { class: "more", href: storyLink(s.id) }, `Full coverage · timeline and all ${s.article_count} articles →`));
 }
 
 function trendCard(t, showScore = true) {
@@ -337,13 +363,106 @@ async function searchPage(params) {
       h("div", { class: "section-head" }, h("h2", {}, "Articles"), h("span", { class: "muted" }, "newest first, max 100")),
       h("ul", {}, d.articles.map((a) => h("li", {},
         h("span", { class: "src" }, a.name),
-        h("a", { href: a.url, target: "_blank", rel: "noopener noreferrer" }, a.title),
+        articleLink(a),
         h("span", { class: "time" }, fmt(a.published_at)))))) : null);
+}
+
+// ---------- story page ----------
+
+/** One lane per outlet (in the order they picked the story up), one dot per article. */
+function timeline(s) {
+  const arts = [...s.articles].sort((a, b) => a.published_at.localeCompare(b.published_at));
+  const t0 = new Date(s.first).getTime();
+  const span = Math.max(new Date(s.latest).getTime() - t0, 60_000);
+  const x = (iso) => (4 + ((new Date(iso).getTime() - t0) / span) * 92).toFixed(2); // % of the track, 4% margins
+  const lanes = [];
+  for (const a of arts) {
+    let lane = lanes.find((l) => l.source === a.source);
+    if (!lane) lanes.push((lane = { source: a.source, name: a.name, articles: [] }));
+    lane.articles.push(a);
+  }
+  const first = arts[0];
+  const rows = lanes.map((l) => h("div", { class: "lane" },
+    h("div", { class: "lane-name" }, h("span", { class: "swatch", style: `background:${colour(l.source)}` }), l.name),
+    h("div", { class: "track" }, l.articles.map((a) => {
+      const label = `${fmt(a.published_at)} · ${a.title}`;
+      const dot = { class: `tdot${a === first ? " first" : ""}`, style: `left:${x(a.published_at)}%;background:${colour(a.source)}`, title: label, "aria-label": label };
+      return articleLink(a, "", dot);
+    }))));
+  const ticks = [0, 0.5, 1].map((f) => new Date(t0 + f * span).toISOString());
+  return h("div", { class: "timeline" }, rows,
+    h("div", { class: "lane axis" }, h("div", {}),
+      h("div", { class: "track" }, ticks.map((t, i) =>
+        h("span", { class: `tick t${i}`, style: `left:${x(t)}%` }, span > 86400_000 ? fmt(t) : fmtTime(t))))));
+}
+
+function relatedCard(r) {
+  return h("a", { class: "card related", href: storyLink(r.id, "7d") },
+    h("div", { class: "related-title" }, r.title),
+    coverageBar(r),
+    h("div", { class: "muted small" }, `${r.article_count} articles · ${r.sources.length} outlets · ${timeSpan(r.first, r.latest)}`),
+    h("div", { class: "chips" }, h("span", { class: "muted small" }, "shares"), r.shared.map((k) => h("span", { class: "chip" }, k))));
+}
+
+async function storyPage(params) {
+  const back = h("a", { class: "back", href: "#/" }, "← Top stories");
+  let d;
+  try {
+    d = await api("/api/story", { id: params.get("id"), window: params.get("window") || state.window });
+  } catch (e) {
+    if (e.status !== 404 && e.status !== 422) throw e;
+    return h("div", {}, back, h("div", { class: "empty" },
+      "This story is no longer among the last 7 days' stories (stories are regrouped as news comes in)."));
+  }
+  const s = d.story;
+  // over more than one day, times alone would read out of order (19:24, then 10:53)
+  const multiDay = KST_DAY.format(new Date(s.first)) !== KST_DAY.format(new Date(s.latest));
+  const when = (iso) => (multiDay ? fmt(iso) : fmtTime(iso));
+  const arts = [...s.articles].sort((a, b) => a.published_at.localeCompare(b.published_at));
+  const first = arts[0];
+  const outlets = s.sources.length;
+  const lastOutlet = s.sources.map((o) => arts.find((a) => a.source === o.source).published_at).sort().at(-1);
+  const bySource = [];
+  for (const a of arts) {
+    let g = bySource.find((x) => x.source === a.source);
+    if (!g) bySource.push((g = { source: a.source, name: a.name, articles: [] }));
+    g.articles.push(a);
+  }
+  return h("div", { class: "story-page" },
+    back,
+    !params.get("window") && d.window !== state.window ? h("div", { class: "notice" }, `This story is no longer in the ${windowLabel(state.window)}; shown from the ${windowLabel(d.window)}.`) : null,
+    h("div", { class: "card" },
+      h("div", { class: "chips" }, s.keywords.map((k) => h("a", { class: "chip", href: keywordLink(k) }, `#${k}`))),
+      h("h1", { class: "story-h1" }, articleLink(s, s.title)),
+      coverageBar(s),
+      h("div", { class: "meta" },
+        h("span", {}, h("b", {}, `${outlets} outlets`), ` · ${s.article_count} articles · ${timeSpan(s.first, s.latest)} KST`)),
+      legend(s),
+      h("p", { class: "summary" },
+        "First reported by ", h("b", {}, first.name), ` at ${when(first.published_at)}. `,
+        outlets > 1 ? `All ${outlets} outlets had it within ${duration(new Date(lastOutlet) - new Date(first.published_at))}.` : "")),
+    h("div", { class: "section-head", style: "margin-top:22px" }, h("h2", {}, "Timeline"),
+      h("span", { class: "muted" }, "each dot is an article · ringed: the first report · click to open")),
+    h("div", { class: "card" }, timeline(s)),
+    h("div", { class: "section-head", style: "margin-top:22px" }, h("h2", {}, "Headlines by outlet"),
+      h("span", { class: "muted" }, "in the order the outlets picked it up; oldest first")),
+    h("div", { class: "outlets" }, bySource.map((g) => h("div", { class: "card others outlet" },
+      h("div", { class: "outlet-head" }, h("span", { class: "swatch", style: `background:${colour(g.source)}` }), h("b", {}, g.name),
+        h("span", { class: "muted" }, ` ${g.articles.length}`)),
+      h("ul", {}, g.articles.map((a) => h("li", {},
+        h("span", { class: `time lead${multiDay ? " wide" : ""}` }, when(a.published_at)),
+        articleLink(a),
+        a === first ? h("span", { class: "chip top" }, "first") : null)))))),
+    h("div", { class: "section-head", style: "margin-top:22px" }, h("h2", {}, "Related stories · last 7 days"),
+      h("span", { class: "muted" }, "share at least two story keywords")),
+    d.related.length
+      ? h("div", { class: "grid related-grid" }, d.related.map(relatedCard))
+      : h("div", { class: "empty" }, "No other story of the last 7 days shares two keywords with this one."));
 }
 
 // ---------- router ----------
 
-const ROUTES = { stories: storiesPage, trends: trendsPage, search: searchPage };
+const ROUTES = { stories: storiesPage, story: storyPage, trends: trendsPage, search: searchPage };
 
 function currentRoute() {
   const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
@@ -354,7 +473,8 @@ let renderId = 0;
 async function render() {
   const id = ++renderId;
   const { name, params } = currentRoute();
-  for (const a of document.querySelectorAll(".tabs a")) a.classList.toggle("on", a.dataset.route === name);
+  const tab = name === "story" ? "stories" : name;
+  for (const a of document.querySelectorAll(".tabs a")) a.classList.toggle("on", a.dataset.route === tab);
   const view = document.getElementById("view");
   if (!view.firstChild) view.replaceChildren(h("div", { class: "empty" }, "Loading…"));
   try {
@@ -366,7 +486,6 @@ async function render() {
 }
 
 window.addEventListener("hashchange", () => {
-  state.expanded.clear();
   document.getElementById("health-panel").hidden = true;
   document.getElementById("health-btn").setAttribute("aria-expanded", "false");
   render();
