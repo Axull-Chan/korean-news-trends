@@ -104,6 +104,22 @@ It also turns yellow when a source stops producing new articles for much longer 
 usual rate explains (silence long enough to expect ≥ 6 articles), e.g. a feed stuck on the
 publisher's side while every Airflow task stays green.
 
+**Alerts (macOS).** `make alerts-install` checks the pipeline every minute, also after
+login, and posts a notification when:
+
+- the status turns yellow or red (the same rules as the dot), then a reminder every 6 h
+  while it stays that way, and once more when it is healthy again;
+- the news API can't be reached (Docker not running);
+- a **big story** breaks: 6+ outlets within 6 h of the first report (about 1–4 a day).
+
+A status must hold for two checks in a row, so a brief blip (the consumer catching up
+after a batch) doesn't alert. The checker (`src/alerts/check.py`) is a small
+standard-library script run by launchd; it reads the same JSON API as the web UI and keeps
+its state and log in `.alerts/`. `make alerts-test` sends a test notification,
+`make alerts-log` lists what was sent, and `make alerts-uninstall` stops it. If nothing
+appears, allow notifications for **Script Editor** in System Settings → Notifications
+(macOS shows them under that name).
+
 ### Trend score
 
 ```
@@ -251,7 +267,7 @@ make web            # news UI + API on your machine (http://localhost:8000)
 
 Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, producer, consumer),
 `src/process` (cleaning, keywords, trend score), `src/db` (schema, writes, read queries),
-`src/web` (JSON API, front end, pipeline health rules), `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
+`src/web` (JSON API, front end, pipeline health rules), `src/alerts` (macOS notifications), `dags/news_ingest.py`, schema in `sql/001_schema.sql`.
 
 ## Limitations
 
