@@ -70,8 +70,8 @@ def test_stories_first_run_only_remembers():
 @pytest.mark.parametrize(
     "candidate, announced",
     [
-        (story(timedelta(minutes=40), 6, [10, 11]), True),  # big and fresh
-        (story(timedelta(minutes=40), 5, [10, 11]), False),  # too few outlets
+        (story(timedelta(minutes=40), 7, [10, 11]), True),  # big and fresh
+        (story(timedelta(minutes=40), 6, [10, 11]), False),  # too few outlets
         (story(timedelta(hours=7), 8, [10, 11]), False),  # old news by now
         (story(timedelta(minutes=40), 9, [3, 12]), False),  # the story already announced, grown
     ],
@@ -82,7 +82,7 @@ def test_big_story_rules(candidate, announced):
     notices = decide_stories(state, [candidate], NOW)
     assert bool(notices) == announced
     if announced:
-        assert notices[0].title == "📰 Big story: 6 outlets"
+        assert notices[0].title == "📰 Big story: 7 outlets"
         assert notices[0].message == "헌재 첫 평의 (2 articles in 40 min)"
         assert decide_stories(state, [candidate], NOW + MIN) == []  # only once
 

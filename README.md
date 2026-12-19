@@ -1,6 +1,6 @@
 # Korean News Trend Tracker
 
-Collects Korean news headlines from 10 public RSS sources every 10 minutes, extracts the
+Collects Korean news headlines from 15 outlets' public RSS feeds every 10 minutes, extracts the
 nouns from each headline and summary, and shows which topics are spiking right now
 compared with their usual level.
 
@@ -12,7 +12,7 @@ Everything runs locally with one `docker compose up`.
 
 ```mermaid
 flowchart LR
-    rss[(10 RSS sources)] --> af["Airflow<br/>every 10 min<br/>one task per source"]
+    rss[(RSS feeds<br/>15 outlets)] --> af["Airflow<br/>every 10 min<br/>one task per source"]
     af -- raw items --> k[["Kafka<br/>news.raw<br/>kept 24 h"]]
     k --> c["consumer<br/>clean · dedupe · keywords"]
     c --> pg[(Postgres)]
@@ -63,6 +63,20 @@ are not backfilled. Each task runs `news-ingest --source <name>`, which download
 and publishes every item to Kafka. It fails (so Airflow retries) if Kafka does not confirm
 every message.
 
+**Sources** (`src/ingest/feeds.py`, read by the DAG, so adding a feed there adds a task):
+연합뉴스, 연합뉴스TV, 뉴시스 (wire services), 조선일보, 동아일보, 경향신문, 한겨레, 서울신문,
+국민일보, 세계일보, 매일경제, 한국경제, SBS, 노컷뉴스 (CBS), and Google News' Korean top
+stories. 뉴시스 is the largest (~600 articles a day, ~40% of the total), so "most mentioned"
+leans towards wire copy; stories count outlets, not articles, so they don't. KBS, YTN,
+중앙일보, 한국일보 and 뉴스1 publish no feed we could find; MBC's lists only radio bulletins
+and JTBC's is stale. Some feeds need care with dates: 노컷뉴스 writes Korean time labelled
+GMT (corrected per feed), 세계일보's dates need a lenient parser, and 국민일보 dates next-day
+print articles a day ahead. Any date in the future is replaced by the fetch time. 국민일보 also escapes its summary markup (sometimes twice),
+so the cleaner strips tags again after decoding entities.
+
+A new source's first fetch brings its recent backlog all at once, so for a few hours
+stories gain outlets faster than real news would, and big-story alerts can fire in a burst.
+
 **Messages (Kafka).** One JSON message per raw feed item, keyed by source, with a
 `schema_version` so the format can change later. `news.raw` has 6 partitions and keeps 24 hours
 (max ~512 MB). Messages the consumer cannot process go to `news.raw.dlq` with the error in
@@ -110,7 +124,8 @@ login, and posts a notification when:
 - the status turns yellow or red (the same rules as the dot), then a reminder every 6 h
   while it stays that way, and once more when it is healthy again;
 - the news API can't be reached (Docker not running);
-- a **big story** breaks: 6+ outlets within 6 h of the first report (about 1–4 a day).
+- a **big story** breaks: 7+ of the 15 outlets within 6 h of the first report (about 1–2 a
+  day).
 
 A status must hold for two checks in a row, so a brief blip (the consumer catching up
 after a batch) doesn't alert. The checker (`src/alerts/check.py`) is a small
@@ -186,7 +201,7 @@ make top           # top 20 keywords of all time
 make psql          # SQL shell
 make backup        # back up both databases to ./backups now
 make restore-check # prove the newest backup restores (throwaway database)
-make rebuild-keywords  # recompute all stored keywords after editing stopwords
+make rebuild-keywords  # recompute stored keywords after editing stopwords or the cleaner
 docker compose down              # stop everything, keep all data
 docker compose down -v           # stop and DELETE all data (articles, Kafka, Airflow history)
 ```
@@ -241,7 +256,7 @@ docker compose start consumer
 
 | Drill | Result |
 |---|---|
-| One feed's host blocked | Its task failed after 3 attempts; the other 9 sources succeeded in the same run |
+| One feed's host blocked | Its task failed after 3 attempts; the other 9 sources succeeded in the same run (drill run with 10 sources) |
 | Postgres stopped for 5 min | 884 messages waited in Kafka; all processed ~20 s after Postgres returned, nothing lost |
 | Consumer stopped, then started | Stopped cleanly in 2 s; the backlog drained in ~30 s |
 | Malformed / unknown-version messages | Both landed in the DLQ with their errors; good messages kept flowing |

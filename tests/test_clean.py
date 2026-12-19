@@ -29,6 +29,16 @@ def test_missing_date_falls_back_to_fetch_time():
     assert article.summary is None
 
 
+def test_future_date_becomes_fetch_time():
+    from datetime import timedelta
+
+    ahead = RawArticle("kmib", "제목", None, "https://e.kr/1", NOW + timedelta(hours=23))
+    assert clean_article(ahead, NOW).published_at == NOW
+    # a feed clock a few minutes fast is left alone
+    slightly = RawArticle("s", "제목", None, "https://e.kr/1", NOW + timedelta(minutes=5))
+    assert clean_article(slightly, NOW).published_at == NOW + timedelta(minutes=5)
+
+
 def test_empty_title_is_dropped():
     assert clean_article(RawArticle("s", " <b></b> ", None, "https://e.kr/1", None), NOW) is None
 
@@ -47,6 +57,31 @@ def test_dedupe_keeps_first_per_url():
     a2 = clean_article(RawArticle("yonhap", "A again", None, "https://e.kr/1", None), NOW)
     a3 = clean_article(RawArticle("yonhap", "B", None, "https://e.kr/2", None), NOW)
     assert [a.title for a in dedupe_by_url([a1, a2, a3])] == ["A", "B"]
+
+
+def test_double_escaped_entities_are_decoded():
+    assert clean_text("중경상을 입었다.&amp;nbsp; 이 가운데") == "중경상을 입었다. 이 가운데"
+
+
+def test_escaped_html_is_stripped_too():
+    escaped = (
+        "&lt;center&gt; &lt;img src=&quot;https://x/1.jpg&quot;&gt; &lt;/center&gt; 본문 &amp; 끝"
+    )
+    assert clean_text(escaped) == "본문 & 끝"
+    assert clean_text("3 &lt; 5 그리고 7 &gt; 2") == "3 < 5 그리고 7 > 2"  # not tags: kept
+    assert (
+        clean_text("영화 &lt;Avatar&gt;와 &lt;파친코&gt;") == "영화 <Avatar>와 <파친코>"
+    )  # titles kept
+
+
+def test_leftover_tags_are_stripped_from_stored_text_but_titles_kept():
+    from process.clean import strip_leftover_tags
+
+    stored = '<center> <img src="https://x/1.jpg"> </center> <figure class="image">본문</figure>'
+    assert strip_leftover_tags(stored) == "본문"
+    assert strip_leftover_tags("작가 <파친코>와 <Avatar>") == "작가 <파친코>와 <Avatar>"
+    assert strip_leftover_tags("교체했다. &nbsp; 제주항") == "교체했다. 제주항"  # escaped twice
+    assert strip_leftover_tags('사고 현장. <img src="https://x/1') == "사고 현장."  # cut-off tag
 
 
 def test_strip_byline_removes_dateline_and_reporter():

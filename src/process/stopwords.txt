@@ -110,6 +110,14 @@ KBS
 MBC
 JTBC
 MBN
+서울신문
+국민일보
+세계일보
+노컷뉴스
+CBS
+OSEN
+# 뉴시스 signs every summary "◎공감언론 뉴시스 reporter@newsis.com"
+공감언론
 
 # vague words that appear across unrelated topics (picked from collected data, 2026-12-17)
 확보

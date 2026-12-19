@@ -12,11 +12,13 @@ const KST = new Intl.DateTimeFormat("ko-KR", {
 const KST_TIME = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false,
 });
-// One colour per outlet, grouped by family (연합 greens, newspapers purples, broadcasters amber)
+// One colour per outlet, in families so neighbours stay apart: greens (연합, 경향, 한겨레),
+// purples (조선, 동아, 매경, 한경), blues (뉴시스, 국민, 서울, 세계), ambers (broadcasters)
 const OUTLET_COLOURS = {
   yonhap: "#0f6e56", yonhap_tv: "#1d9e75", khan: "#5dcaa5", hankyoreh: "#9fe1cb",
   chosun: "#534ab7", donga: "#7f77dd", mk: "#afa9ec", hankyung: "#cecbf6",
-  sbs: "#ba7517", google_news: "#878787",
+  newsis: "#185fa5", kmib: "#378add", seoul: "#85b7eb", segye: "#b5d4f4",
+  sbs: "#ba7517", nocut: "#ef9f27", google_news: "#878787",
 };
 
 const state = {

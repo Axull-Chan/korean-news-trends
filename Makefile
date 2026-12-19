@@ -35,7 +35,7 @@ backup:           ## back up both databases to ./backups now (also runs nightly 
 restore-check:    ## restore the newest backup into a throwaway database and compare counts
 	docker compose exec airflow-scheduler bash /opt/news/scripts/restore_check.sh
 
-rebuild-keywords: ## recompute all stored keywords (after editing stopwords), no refetch
+rebuild-keywords: ## recompute stored keywords (after editing stopwords or the cleaner), no refetch
 	docker compose run --rm --no-deps ingest news-rebuild-keywords
 
 dlq:              ## show messages the consumer could not process

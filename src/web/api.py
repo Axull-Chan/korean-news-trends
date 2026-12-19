@@ -51,6 +51,11 @@ SOURCE_NAMES = {
     "mk": "매일경제",
     "hankyung": "한국경제",
     "sbs": "SBS",
+    "newsis": "뉴시스",
+    "seoul": "서울신문",
+    "nocut": "노컷뉴스",
+    "kmib": "국민일보",
+    "segye": "세계일보",
 }
 
 

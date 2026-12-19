@@ -1,8 +1,10 @@
 """Download RSS feeds and turn entries into RawArticle objects."""
 
 import logging
+import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 import feedparser
 import httpx
@@ -24,10 +26,27 @@ class RawArticle:
     published_at: datetime | None
 
 
-def _entry_time(entry) -> datetime | None:
-    # feedparser gives time.struct_time already converted to UTC
-    t = entry.get("published_parsed") or entry.get("updated_parsed")
-    return datetime(*t[:6], tzinfo=UTC) if t else None
+def _entry_time(entry, dates_are_kst: bool = False) -> datetime | None:
+    # feedparser gives time.struct_time already converted to UTC. dict.get: plain lookups,
+    # without feedparser's deprecated updated -> published fallback (and its warning).
+    t = dict.get(entry, "published_parsed") or dict.get(entry, "updated_parsed")
+    if t:
+        when = datetime(*t[:6], tzinfo=UTC)
+    else:
+        when = _lenient_date(dict.get(entry, "published") or dict.get(entry, "updated") or "")
+    if when and dates_are_kst:
+        when -= timedelta(hours=9)
+    return when
+
+
+def _lenient_date(text: str) -> datetime | None:
+    """Dates feedparser rejects, like "Thu,17 Dec 2026 21:10:22 +0900" (세계일보: no space
+    after the comma)."""
+    try:
+        when = parsedate_to_datetime(re.sub(r",(?=\S)", ", ", text.strip()))
+    except (TypeError, ValueError, IndexError):
+        return None
+    return when.astimezone(UTC) if when.tzinfo else None
 
 
 def parse_feed(feed: Feed, content: bytes) -> list[RawArticle]:
@@ -42,7 +61,7 @@ def parse_feed(feed: Feed, content: bytes) -> list[RawArticle]:
                 title=e.title,
                 summary=e.get("summary") if feed.use_summary else None,
                 url=e.link,
-                published_at=_entry_time(e),
+                published_at=_entry_time(e, feed.dates_are_kst),
             )
         )
     return out

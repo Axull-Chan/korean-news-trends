@@ -47,3 +47,39 @@ def test_one_failing_feed_does_not_stop_the_others():
     assert {a.source for a in articles} == {"a", "d"}
     assert set(errors) == {"https://down.example/rss", "https://timeout.example/rss"}
     assert "503" in errors["https://down.example/rss"]
+
+
+def _feed_with_date(tag: str) -> bytes:
+    return f"""<?xml version="1.0"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel><item><title>제목</title><link>https://e.kr/1</link>{tag}</item></channel></rss>""".encode()
+
+
+def test_date_without_space_after_comma_is_still_read():
+    (item,) = parse_feed(
+        Feed("segye", "http://x"),
+        _feed_with_date("<pubDate>Thu,17 Dec 2026 21:10:22 +0900</pubDate>"),
+    )
+    assert item.published_at == datetime(2026, 12, 17, 12, 10, 22, tzinfo=UTC)
+
+
+def test_kst_labelled_as_gmt_is_corrected():
+    content = _feed_with_date("<dc:date>Thu, 17 Dec 2026 19:47:31 GMT</dc:date>")
+    (plain,) = parse_feed(Feed("x", "http://x"), content)
+    (fixed,) = parse_feed(Feed("nocut", "http://x", dates_are_kst=True), content)
+    assert plain.published_at == datetime(2026, 12, 17, 19, 47, 31, tzinfo=UTC)
+    assert fixed.published_at == datetime(2026, 12, 17, 10, 47, 31, tzinfo=UTC)
+
+
+def test_unreadable_date_is_none():
+    (item,) = parse_feed(Feed("x", "http://x"), _feed_with_date("<pubDate>soon</pubDate>"))
+    assert item.published_at is None
+
+
+def test_every_feed_source_has_an_outlet_name_and_colour():
+    from ingest.feeds import FEEDS
+    from web.api import SOURCE_NAMES
+
+    app_js = (Path(__file__).parents[1] / "src/web/static/app.js").read_text()
+    for source in {f.source for f in FEEDS}:
+        assert source in SOURCE_NAMES, source
+        assert f"{source}:" in app_js, f"no colour for {source} in app.js"

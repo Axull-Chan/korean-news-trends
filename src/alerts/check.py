@@ -30,7 +30,7 @@ PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
 CONFIRM_CHECKS = 2  # a new status must hold for 2 checks (~2 min): no alert for a blip
 REMIND_EVERY = timedelta(hours=6)  # while still yellow or red
-BIG_STORY_OUTLETS = 6  # a story this many outlets cover...
+BIG_STORY_OUTLETS = 7  # a story this many of the 15 outlets cover...
 BIG_STORY_WITHIN = timedelta(hours=6)  # ...counted only while its first report is this recent
 REMEMBER_STORIES = 50
 
