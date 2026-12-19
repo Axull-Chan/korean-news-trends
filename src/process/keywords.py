@@ -49,6 +49,11 @@ def canonical(keyword: str) -> str:
     return ALIASES.get(keyword, keyword)
 
 
+def full_terms(typed: str) -> list[str]:
+    """Full terms whose abbreviation contains what was typed: 토허 -> 토지거래허가구역, ..."""
+    return [full for short, full in ALIASES.items() if typed in short]
+
+
 @dataclass
 class Word:
     """A noun or foreign word, with any JOINED_SUFFIXES already attached."""

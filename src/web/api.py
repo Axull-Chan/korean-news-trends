@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from db import queries
 from process.coverage import collected_spans, window_coverage, without_nights
-from process.keywords import canonical, extract_keywords
+from process.keywords import canonical, extract_keywords, full_terms
 from process.stories import Story, group_stories
 from process.trend import (
     DEFAULT_MIN_COUNT,
@@ -335,7 +335,12 @@ def keyword(kw: str = Query(..., min_length=1, max_length=50), window: SearchRan
 @app.get("/api/suggest")
 @cached()
 def suggest(q: str = Query(..., min_length=1, max_length=50)) -> list[dict]:
-    return queries.keyword_suggestions(q)
+    found = queries.keyword_suggestions(q)
+    # 토허 is not part of 토지거래허가구역, so the database cannot match it
+    for term in full_terms(q):
+        found += [s for s in queries.keyword_suggestions(term) if s["keyword"] == term]
+    unique = {s["keyword"]: s for s in found}.values()
+    return sorted(unique, key=lambda s: (-s["articles"], s["keyword"]))[:10]
 
 
 @app.get("/api/ping")

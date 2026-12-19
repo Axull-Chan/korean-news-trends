@@ -82,3 +82,9 @@ def test_abbreviations_count_as_the_full_term():
     assert extract_keywords("토허구역 지정, 토지거래허가구역 해제").count("토지거래허가구역") == 1
     assert "토허구역" not in extract_keywords("토허구역 지정")
     assert "토지거래허가제" in extract_keywords("토허제 확대")
+
+
+def test_vague_words_and_bylines_are_dropped():
+    kws = extract_keywords("18일(현지시각) 회담 시작, 활성화 필요성 본격화… 취재기자")
+    assert kws == ["회담"]
+    assert "시각장애인" in extract_keywords("시각장애인 안내견")  # only filler on its own

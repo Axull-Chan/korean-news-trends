@@ -183,6 +183,18 @@ def test_searching_an_abbreviation_finds_the_full_term(client, monkeypatch):
     assert body["keyword"] == "토지거래허가구역" and asked == ["토지거래허가구역"]
 
 
+def test_typing_an_abbreviation_suggests_the_full_term(client, monkeypatch):
+    stored = {"토허": 5, "토지거래허가구역": 37, "토지거래허가제": 14, "탄핵": 450}
+    monkeypatch.setattr(
+        api.queries,
+        "keyword_suggestions",
+        lambda text: [{"keyword": k, "articles": n} for k, n in stored.items() if text in k],
+    )
+    body = client.get("/api/suggest", params={"q": "토허"}).json()
+    assert [s["keyword"] for s in body] == ["토지거래허가구역", "토지거래허가제", "토허"]
+    assert len(client.get("/api/suggest", params={"q": "탄핵"}).json()) == 1
+
+
 def test_health_and_overview(client):
     health = client.get("/api/health").json()
     assert health["level"] == "ok"
