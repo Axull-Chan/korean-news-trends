@@ -1,5 +1,6 @@
 """Korean noun extraction with kiwipiepy (pure Python wheel, no Java)."""
 
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
@@ -11,12 +12,30 @@ FOREIGN_TAG = "SL"
 MIN_KO_LEN = 2  # single-syllable nouns (것, 수, 등) are almost always noise
 MIN_FOREIGN_LEN = 2
 
+# Endings that make a new noun are kept: 영유권, 대학생, 지지율, 허가제 (not 영유, 대학,
+# 지지, 허가). Others are dropped: plural 들 (학생들 -> 학생), 적/별/상/용 (정치적, 단계별),
+# 님, 씩, 째 ... kiwipiepy tags all of them XSN.
+SUFFIX_TAG = "XSN"
+JOINED_SUFFIXES = frozenset("권제율률계생층력론류치화성자산설기가")  # one syllable each
+
+# Names the model does not know and cuts up (마러라고 -> 마러 + "이라고")
+EXTRA_NAMES = ("마러라고",)
+
+# Headline abbreviations counted as the full term, so one topic is not listed twice
+ALIASES = {
+    "토허구역": "토지거래허가구역",
+    "토허제": "토지거래허가제",
+}
+
 STOPWORDS_FILE = Path(__file__).with_name("stopwords.txt")
 
 
 @cache
 def _kiwi() -> Kiwi:
-    return Kiwi()  # loading the model takes ~1s, so do it once
+    kiwi = Kiwi()  # loading the model takes ~1s, so do it once
+    for name in EXTRA_NAMES:
+        kiwi.add_user_word(name, "NNP")
+    return kiwi
 
 
 @cache
@@ -25,16 +44,39 @@ def stopwords() -> frozenset[str]:
     return frozenset(w.strip() for w in lines if w.strip() and not w.startswith("#"))
 
 
+def canonical(keyword: str) -> str:
+    """The form a keyword is stored under: the full term for a known abbreviation."""
+    return ALIASES.get(keyword, keyword)
+
+
+@dataclass
+class Word:
+    """A noun or foreign word, with any JOINED_SUFFIXES already attached."""
+
+    form: str
+    tag: str
+    start: int
+    end: int
+    name: str | None = None  # the proper noun inside it: 한국 in 한국산
+
+
 # Nouns written together without a space form one compound: 인공+지능 -> 인공지능,
 # 개인+정보 -> 개인정보, 정상+회담 -> 정상회담. Longer runs than this are more likely
 # missing spaces than a real compound, so they are kept as separate words.
 MAX_COMPOUND_PARTS = 4
 
 
-def _noun_runs(tokens, stop: frozenset[str]) -> list[list]:
-    """Group noun/foreign tokens that touch each other in the text (no space between)."""
-    runs: list[list] = []
+def _noun_runs(tokens, stop: frozenset[str]) -> list[list[Word]]:
+    """Group noun/foreign words that touch each other in the text (no space between)."""
+    runs: list[list[Word]] = []
     for tok in tokens:
+        prev = runs[-1][-1] if runs and runs[-1] else None
+        touches = prev is not None and tok.start == prev.end
+        ending = tok.tag == SUFFIX_TAG and tok.form in JOINED_SUFFIXES
+        if ending and touches and prev.form not in stop:  # 개인 is filler: so is 개인화
+            prev.form += tok.form
+            prev.end += tok.len
+            continue
         if tok.tag not in NOUN_TAGS and tok.tag != FOREIGN_TAG:
             runs.append([])  # anything else (particle, verb, number, symbol) breaks a run
             continue
@@ -43,11 +85,12 @@ def _noun_runs(tokens, stop: frozenset[str]) -> list[list]:
             # summaries: a stopword NAME is never part of a real compound, so cut there.
             runs.append([])
             continue
-        prev = runs[-1][-1] if runs and runs[-1] else None
-        if prev is not None and tok.start == prev.start + prev.len:
-            runs[-1].append(tok)
+        name = tok.form if tok.tag == "NNP" else None
+        word = Word(_form(tok), tok.tag, tok.start, tok.start + tok.len, name)
+        if touches:
+            runs[-1].append(word)
         else:
-            runs.append([tok])
+            runs.append([word])
     return [r for r in runs if r]
 
 
@@ -55,13 +98,14 @@ def _form(tok) -> str:
     return tok.form.upper() if tok.tag == FOREIGN_TAG else tok.form
 
 
-def _single(tok) -> str | None:
-    """Rules for a standalone word (unchanged from before compounds)."""
-    if tok.tag in NOUN_TAGS and len(tok.form) >= MIN_KO_LEN:
-        return tok.form
-    if tok.tag == FOREIGN_TAG and len(tok.form) >= MIN_FOREIGN_LEN:
-        return tok.form.upper()
-    return None
+def _single(word: Word) -> str | None:
+    """A standalone word, or None if it is too short."""
+    shortest = MIN_FOREIGN_LEN if word.tag == FOREIGN_TAG else MIN_KO_LEN
+    return word.form if len(word.form) >= shortest else None
+
+
+def _name(word: Word) -> str | None:
+    return word.name if word.name and len(word.name) >= MIN_KO_LEN else None
 
 
 def extract_keywords(text: str) -> list[str]:
@@ -77,17 +121,17 @@ def extract_keywords(text: str) -> list[str]:
 
     def add(word: str | None) -> None:
         if word and word not in stop and word.lower() not in stop:
-            found.setdefault(word, None)
+            found.setdefault(canonical(word), None)
 
     for run in _noun_runs(_kiwi().tokenize(text), stop):
         if len(run) == 1 or len(run) > MAX_COMPOUND_PARTS:
-            for tok in run:
-                add(_single(tok))
+            for word in run:
+                add(_single(word))
+                add(_name(word))
             continue
-        if all(_form(t) in stop or len(t.form) < MIN_KO_LEN for t in run):
+        if all(w.form in stop or len(w.form) < MIN_KO_LEN for w in run):
             continue  # made only of filler words, e.g. 현지+시간 ("local time")
-        add("".join(_form(t) for t in run))
-        for tok in run:
-            if tok.tag == "NNP":
-                add(_single(tok))
+        add("".join(w.form for w in run))
+        for word in run:
+            add(_name(word))
     return list(found)

@@ -71,3 +71,26 @@ def test_big_linked_group_is_split_into_events():
 def test_empty_and_tiny_inputs():
     assert group_stories({}, {}) == []
     assert group_stories({1: {"평택", "창고"}}, {1: "x"}) == []
+
+
+def test_loose_chain_is_split_again(monkeypatch):
+    # Louvain returns one big group holding three events in a row; only the links tell
+    import networkx as nx
+
+    from process import stories
+
+    g = nx.Graph()
+    for start in (0, 10, 20, 30, 40, 50, 60, 70):  # eight tight events...
+        g.add_edges_from((a, b, {"weight": 5}) for a in range(start, start + 5)
+                         for b in range(a + 1, start + 5))  # fmt: skip
+        if start:
+            g.add_edge(start - 10, start, weight=5)  # ...chained by single links
+    real, calls = stories._louvain, []
+
+    def first_call_fails_to_split(graph):
+        calls.append(len(graph))
+        return [set(graph)] if len(calls) == 1 else real(graph)
+
+    monkeypatch.setattr(stories, "_louvain", first_call_fails_to_split)
+    parts = stories._communities(g)
+    assert len(parts) > 1 and calls == [40, 40]

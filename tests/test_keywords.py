@@ -50,3 +50,35 @@ def test_glued_photo_credit_does_not_join_the_next_word():
 
 def test_compound_of_only_filler_words_is_dropped():
     assert extract_keywords("15일(현지시간) 정상회의") == ["정상회의"]
+
+
+def test_noun_forming_endings_are_kept():
+    assert extract_keywords("독도 영유권 주장에 항의") == ["독도", "영유권", "항의"]
+    kws = extract_keywords("대학생 지지율 하락, 인증제 확대")
+    assert {"대학생", "지지율", "인증제"} <= set(kws)
+    assert {"대학", "지지", "인증"}.isdisjoint(kws)
+
+
+def test_other_endings_are_dropped():
+    assert "판사" in extract_keywords("판사들 유감 표명")
+    assert not any(k.endswith(("들", "적", "별")) for k in extract_keywords("의원들 정치적 단계별"))
+
+
+def test_filler_stays_filler_with_an_ending():
+    assert "개인" in stopwords()
+    assert "개인화" not in extract_keywords("개인화 서비스")
+
+
+def test_name_with_an_ending_stays_searchable():
+    assert {"한국산", "한국"} <= set(extract_keywords("한국산 무기 수출"))
+
+
+def test_name_the_model_does_not_know():
+    for text in ("마러라고 도착", "마러라고서 회담", "마러라고에서 회담"):
+        assert "마러라고" in extract_keywords(text), text
+
+
+def test_abbreviations_count_as_the_full_term():
+    assert extract_keywords("토허구역 지정, 토지거래허가구역 해제").count("토지거래허가구역") == 1
+    assert "토허구역" not in extract_keywords("토허구역 지정")
+    assert "토지거래허가제" in extract_keywords("토허제 확대")

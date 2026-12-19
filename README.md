@@ -88,7 +88,10 @@ removes duplicates (same URL, or the same long summary from the same source, als
 articles stored earlier), and extracts nouns with [kiwipiepy](https://github.com/bab2min/kiwipiepy)
 (pure Python, no Java), minus a stopword list (`src/process/stopwords.txt`). Nouns written
 together without a space are kept as one compound (인공지능, not 인공 + 지능; 정상회담,
-헌법재판소), with names inside a compound also kept on their own (트럼프 in 트럼프정부).
+헌법재판소), with names inside a compound also kept on their own (트럼프 in 트럼프정부). Endings that make a new noun
+are kept (영유권, 대학생, 지지율), others dropped (학생들 → 학생). Names the analyser doesn't
+know (마러라고) and abbreviations counted as the full term (토허구역 → 토지거래허가구역) are
+listed at the top of `src/process/keywords.py`; search understands both forms.
 It writes to Postgres and only then marks the messages as read in Kafka.
 
 **Web UI** (http://localhost:8000). **Stories** shows each news event as a card: the most
@@ -175,6 +178,7 @@ over several rows of the keyword lists. The Stories tab groups the articles inst
    window's headlines don't link anything.
 3. Each linked group of more than 6 articles is split into separate events with community
    detection (Louvain, networkx), so one article that mentions two events doesn't merge them.
+   A group with very few direct links (a chain of events) is split once more.
 4. A story needs 3+ articles from 2+ outlets. Its headline is the article with the most of
    the story's keywords.
 
@@ -241,7 +245,7 @@ docker compose start consumer airflow-scheduler
 `--clean` replaces the current tables with the backup's, so anything stored after the
 backup is lost (Kafka still holds the last 24 h of raw items; see "Reprocess" below).
 
-**After editing stopwords** (`src/process/stopwords.txt`): `docker compose build` and
+**After editing stopwords** (`src/process/stopwords.txt`) or the word lists in `keywords.py`: `docker compose build` and
 `docker compose up -d` so the consumer uses the new list, then `make rebuild-keywords`
 to recompute keywords for every stored article from its title and summary (no refetch).
 

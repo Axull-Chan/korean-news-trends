@@ -176,6 +176,13 @@ def test_keyword_keeps_titles_as_plain_data(client):
     assert body["hourly"][0]["count"] == 2
 
 
+def test_searching_an_abbreviation_finds_the_full_term(client, monkeypatch):
+    asked = []
+    monkeypatch.setattr(api.queries, "keyword_articles", lambda kw, since: asked.append(kw) or [])
+    body = client.get("/api/keyword", params={"kw": "토허구역"}).json()
+    assert body["keyword"] == "토지거래허가구역" and asked == ["토지거래허가구역"]
+
+
 def test_health_and_overview(client):
     health = client.get("/api/health").json()
     assert health["level"] == "ok"

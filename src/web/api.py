@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from db import queries
 from process.coverage import collected_spans, window_coverage, without_nights
-from process.keywords import extract_keywords
+from process.keywords import canonical, extract_keywords
 from process.stories import Story, group_stories
 from process.trend import (
     DEFAULT_MIN_COUNT,
@@ -316,6 +316,7 @@ def trends(
 @app.get("/api/keyword")
 @cached()
 def keyword(kw: str = Query(..., min_length=1, max_length=50), window: SearchRange = "7d") -> dict:
+    kw = canonical(kw)  # 토허구역 is stored as 토지거래허가구역
     since = datetime.now(UTC) - SEARCH_RANGES[window]
     return {
         "keyword": kw,

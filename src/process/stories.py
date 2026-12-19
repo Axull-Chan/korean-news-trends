@@ -26,6 +26,9 @@ MAX_KEYWORD_SHARE = 0.06  # a word in more than 6% of headlines is too broad to 
 MIN_KEYWORD_LIMIT = 20  # ...but always allow words in up to 20 headlines (small windows)
 SPLIT_ABOVE = 6  # a linked group of more articles may hold several events: split it
 RESOLUTION = 1.0  # Louvain, per linked group: higher = smaller, more specific stories
+# Share of article pairs linked directly. Below this a "story" is a chain of different
+# events (local news - weather - ...), so it is split once more. Real ones are at 0.2-1.0.
+MIN_DENSITY = 0.15
 MIN_STORY_ARTICLES = 3
 MIN_STORY_SOURCES = 2  # one outlet's series is not a story
 KEYWORD_SHARE_IN_STORY = 0.3  # story keywords: in at least 30% of its headlines
@@ -61,6 +64,10 @@ def _links(headlines: dict[int, set[str]]) -> nx.Graph:
     return g
 
 
+def _louvain(g: nx.Graph) -> list[set[int]]:
+    return nx.community.louvain_communities(g, weight="weight", resolution=RESOLUTION, seed=SEED)
+
+
 def _communities(g: nx.Graph) -> list[set[int]]:
     """Split each linked group into events. Louvain judges a split against the graph it is
     given, so it runs on one group at a time: on the whole graph a small group (a quiet
@@ -70,11 +77,10 @@ def _communities(g: nx.Graph) -> list[set[int]]:
         if len(group) <= SPLIT_ABOVE:
             out.append(group)
         else:
-            out.extend(
-                nx.community.louvain_communities(
-                    g.subgraph(group), weight="weight", resolution=RESOLUTION, seed=SEED
-                )
-            )
+            for part in _louvain(g.subgraph(group)):
+                sub = g.subgraph(part)
+                chain = len(part) > SPLIT_ABOVE and nx.density(sub) < MIN_DENSITY
+                out.extend(_louvain(sub) if chain else [part])
     return out
 
 
