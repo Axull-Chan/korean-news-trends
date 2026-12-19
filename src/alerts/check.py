@@ -36,6 +36,7 @@ BIG_STORY_OUTLETS = 7  # a story this many of the 15 outlets cover...
 BIG_STORY_WITHIN = timedelta(hours=6)  # ...counted only while its first report is this recent
 KST = ZoneInfo("Asia/Seoul")
 QUIET_UNTIL = timedelta(hours=7)  # big stories from 00:00 KST on wait for one summary then
+SUMMARY_STORIES = 2  # headlines named in it; macOS cuts off longer notifications
 REMEMBER_STORIES = 50
 
 TITLES = {
@@ -100,9 +101,9 @@ def overnight_summary(held: list[dict]) -> list[Notice]:
     held = sorted(held, key=lambda s: -s["outlets"])
     if len(held) == 1:
         return [Notice(f"📰 Overnight: {held[0]['outlets']} outlets", held[0]["title"])]
-    lines = [f"{s['title']} ({s['outlets']} outlets)" for s in held[:3]]
-    if len(held) > 3:
-        lines.append(f"and {len(held) - 3} more")
+    lines = [f"{s['title']} ({s['outlets']} outlets)" for s in held[:SUMMARY_STORIES]]
+    if len(held) > SUMMARY_STORIES:
+        lines.append(f"and {len(held) - SUMMARY_STORIES} more")
     return [Notice(f"📰 {len(held)} big stories overnight", "\n".join(lines))]
 
 

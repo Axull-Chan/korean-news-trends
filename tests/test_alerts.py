@@ -161,3 +161,10 @@ def test_quiet_night_sends_nothing():
     state = fresh_state() | {"stories": []}
     assert check.decide_night(state, [], MORNING, MORNING - MIN, False) == []
     assert state["night"] is False
+
+
+def test_overnight_summary_names_the_two_biggest():
+    held = [{"title": t, "outlets": n} for t, n in [("A", 8), ("B", 12), ("C", 10), ("D", 7)]]
+    (n,) = check.overnight_summary(held)
+    assert n.title == "📰 4 big stories overnight"
+    assert n.message == "B (12 outlets)\nC (10 outlets)\nand 2 more"
