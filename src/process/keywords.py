@@ -21,10 +21,12 @@ JOINED_SUFFIXES = frozenset("권제율률계생층력론류치화성자산설기
 # Names the model does not know and cuts up (마러라고 -> 마러 + "이라고")
 EXTRA_NAMES = ("마러라고",)
 
-# Headline abbreviations counted as the full term, so one topic is not listed twice
+# Two names for one thing, counted as one so a topic is not listed twice: {other: shown}.
+# Only whole keywords: compounds such as 인공지능기본법 stay as they are.
 ALIASES = {
     "토허구역": "토지거래허가구역",
     "토허제": "토지거래허가제",
+    "인공지능": "AI",
 }
 
 STOPWORDS_FILE = Path(__file__).with_name("stopwords.txt")
@@ -45,13 +47,13 @@ def stopwords() -> frozenset[str]:
 
 
 def canonical(keyword: str) -> str:
-    """The form a keyword is stored under: the full term for a known abbreviation."""
+    """The form a keyword is stored under: the shown name if it has several."""
     return ALIASES.get(keyword, keyword)
 
 
 def full_terms(typed: str) -> list[str]:
-    """Full terms whose abbreviation contains what was typed: 토허 -> 토지거래허가구역, ..."""
-    return [full for short, full in ALIASES.items() if typed in short]
+    """Stored names for other names containing what was typed: 토허 -> 토지거래허가구역, ..."""
+    return [shown for other, shown in ALIASES.items() if typed in other]
 
 
 @dataclass
@@ -65,7 +67,7 @@ class Word:
     name: str | None = None  # the proper noun inside it: 한국 in 한국산
 
 
-# Nouns written together without a space form one compound: 인공+지능 -> 인공지능,
+# Nouns written together without a space form one compound: 탄핵+소추 -> 탄핵소추,
 # 개인+정보 -> 개인정보, 정상+회담 -> 정상회담. Longer runs than this are more likely
 # missing spaces than a real compound, so they are kept as separate words.
 MAX_COMPOUND_PARTS = 4
@@ -116,7 +118,7 @@ def _name(word: Word) -> str | None:
 def extract_keywords(text: str) -> list[str]:
     """Return unique keywords in order of first appearance.
 
-    Compounds replace their parts (인공지능, not 인공 + 지능), except that proper nouns
+    Compounds replace their parts (개인정보, not 개인 + 정보), except that proper nouns
     inside a compound are also kept, so names stay searchable (트럼프 in 트럼프정부).
     """
     if not text:

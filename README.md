@@ -87,11 +87,11 @@ strips HTML and bylines, normalises URLs (drops tracking parameters), drops phot
 removes duplicates (same URL, or the same long summary from the same source, also against
 articles stored earlier), and extracts nouns with [kiwipiepy](https://github.com/bab2min/kiwipiepy)
 (pure Python, no Java), minus a stopword list (`src/process/stopwords.txt`). Nouns written
-together without a space are kept as one compound (인공지능, not 인공 + 지능; 정상회담,
+together without a space are kept as one compound (개인정보, not 개인 + 정보; 정상회담,
 헌법재판소), with names inside a compound also kept on their own (트럼프 in 트럼프정부). Endings that make a new noun
 are kept (영유권, 대학생, 지지율), others dropped (학생들 → 학생). Names the analyser doesn't
-know (마러라고) and abbreviations counted as the full term (토허구역 → 토지거래허가구역) are
-listed at the top of `src/process/keywords.py`; search understands both forms.
+know (마러라고) and second names counted as one keyword (토허구역 → 토지거래허가구역,
+인공지능 → AI) are listed at the top of `src/process/keywords.py`; search understands both forms.
 It writes to Postgres and only then marks the messages as read in Kafka.
 
 **Web UI** (http://localhost:8000). **Stories** shows each news event as a card: the most

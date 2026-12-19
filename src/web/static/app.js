@@ -358,7 +358,7 @@ async function searchPage(params) {
   const total = d.hourly.reduce((a, r) => a + r.count, 0);
   return h("div", {}, bar,
     h("div", { class: "card" },
-      h("div", { class: "section-head" }, h("h2", {}, `${kw} · articles per hour`),
+      h("div", { class: "section-head" }, h("h2", {}, `${d.keyword} · articles per hour`),
         h("span", { class: "range-row" }, h("span", { class: "muted" }, `${total} in the ${windowLabel(w)}`), range)),
       total ? barChart(d.hourly, w) : h("div", { class: "empty" }, "No articles with this keyword in this window.")),
     d.articles.length ? h("div", { class: "card others", style: "margin-top:12px;border-top:1px solid var(--border)" },

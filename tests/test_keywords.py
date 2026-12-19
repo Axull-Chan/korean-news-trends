@@ -27,7 +27,7 @@ def test_stopword_file_loads():
 
 
 def test_nouns_written_together_become_one_compound():
-    assert extract_keywords("인공지능 기술 개발") == ["인공지능", "기술", "개발"]
+    assert extract_keywords("정상회담 기술 개발") == ["정상회담", "기술", "개발"]
     assert "탄핵소추안" in extract_keywords("대법원장 탄핵소추안 국회 통과")
     # words separated by a space or punctuation stay separate
     assert extract_keywords("대법원장 조희대") == ["대법원장", "조희대"]
@@ -44,7 +44,7 @@ def test_names_inside_compounds_stay_searchable():
 
 def test_glued_photo_credit_does_not_join_the_next_word():
     kws = extract_keywords("발언하고 있다./AFP연합뉴스인공지능(AI)이 확산")
-    assert "인공지능" in kws
+    assert "AI" in kws  # 인공지능 is counted as AI
     assert not any("연합뉴스" in k for k in kws)
 
 
@@ -88,3 +88,8 @@ def test_vague_words_and_bylines_are_dropped():
     kws = extract_keywords("18일(현지시각) 회담 시작, 활성화 필요성 본격화… 취재기자")
     assert kws == ["회담"]
     assert "시각장애인" in extract_keywords("시각장애인 안내견")  # only filler on its own
+
+
+def test_ai_has_one_name():
+    assert extract_keywords("인공지능 서비스, AI 반도체").count("AI") == 1
+    assert "인공지능" not in extract_keywords("인공지능 기술 개발")
