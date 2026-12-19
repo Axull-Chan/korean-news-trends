@@ -203,3 +203,12 @@ AP
 중요
 다양
 예상
+
+# vague, though sometimes part of the topic; removed on request (2026-12-19)
+현장
+기준
+발생
+참여
+특징
+일간
+염려
