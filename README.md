@@ -113,10 +113,17 @@ cached for 60 s (health for 15 s).
 **Pipeline status.** The coloured dot in the top bar opens the status panel: messages
 waiting in Kafka, the last batch time, totals since the consumer started, the DLQ size,
 the last backup and the quietest outlets. It turns red if the consumer has been silent for
-2 minutes.
+2 minutes, or if nothing was fetched for 25 minutes (Airflow stopped).
 It also turns yellow when a source stops producing new articles for much longer than its
 usual rate explains (silence long enough to expect ≥ 6 articles), e.g. a feed stuck on the
 publisher's side while every Airflow task stays green.
+
+**When the computer sleeps**, everything pauses. The web service notices the jump in time
+(`src/web/awake.py`) and only counts silence from the moment it woke up: the status shows
+"Catching up" until the next fetch, and a consumer or Airflow that stays silent afterwards
+still turns it red. Outlets are only blamed for silence during time that was collected. A
+fetch also recovers roughly the 90 minutes before it, because feeds list recent items, so
+hourly wake-ups lose little; **articles from longer sleeps are lost** (`src/process/coverage.py`).
 
 **Alerts (macOS).** `make alerts-install` checks the pipeline every minute, also after
 login, and posts a notification when:
@@ -145,6 +152,10 @@ score = (articles in current window + smoothing) / (average of previous N window
 that goes from 0 to 1 mention from looking infinitely "hot", and a minimum count hides noise.
 Windows: 1h vs. previous 24h, 24h vs. previous 7 days, 7d vs. previous 4 weeks. Until enough
 history exists, the news UI says so: baselines are near 0 and the score mostly follows the count.
+
+Earlier windows of which less than a quarter was collected (the computer slept) are left
+out of the average, and the rest is scaled to the collected time, so a night asleep doesn't
+make everything look like it is rising. If no window qualifies, all are averaged as they are.
 
 ### Stories
 

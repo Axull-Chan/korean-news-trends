@@ -123,7 +123,7 @@ async function loadHealth() {
   try {
     const hl = await api("/api/health");
     dot.className = `dot ${hl.level}`;
-    label.textContent = hl.level === "ok" ? `Updated ${fmtTime(hl.last_batch)}` : hl.level === "error" ? "Pipeline down" : "Needs attention";
+    label.textContent = hl.catching_up ? "Catching up" : hl.level === "ok" ? `Updated ${fmtTime(hl.last_batch)}` : hl.level === "error" ? "Pipeline down" : "Needs attention";
     panel.replaceChildren(h("div", { class: `box ${hl.level}` },
       h("div", {}, hl.message),
       h("dl", {},
@@ -268,7 +268,7 @@ function trendControls() {
 function historyNotice(trends) {
   if (trends.windows_with_data >= trends.previous_windows / 2) return null;
   return h("div", { class: "notice" },
-    `Only ${trends.windows_with_data} of ${trends.previous_windows} earlier windows have data yet, so "usual" is close to 0 and growth mostly follows the raw count.`);
+    `Only ${trends.windows_with_data} of ${trends.previous_windows} earlier windows were collected (this computer was off or asleep, or collecting had not started), so "usual" rests on little data.`);
 }
 
 // ---------- trends page ----------

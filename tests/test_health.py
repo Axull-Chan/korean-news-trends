@@ -94,3 +94,44 @@ def test_old_backup_warns_but_no_backup_yet_does_not():
     assert pipeline_health(status(), NOW, last_backup=NOW - timedelta(hours=20))[0] == "ok"
     level, msg = pipeline_health(status(), NOW, last_backup=NOW - timedelta(hours=50))
     assert level == "warning" and "50 h old" in msg
+
+
+# ---------- sleep ----------
+
+from process.coverage import collected_spans  # noqa: E402
+from web.awake import AwakeClock  # noqa: E402
+from web.health import CATCHING_UP  # noqa: E402
+
+
+def test_silence_during_sleep_is_not_a_crash_but_silence_after_it_is():
+    slept = status(updated_at=NOW - timedelta(hours=2))
+    just_woke = pipeline_health(slept, NOW, awake_since=NOW - timedelta(seconds=30))
+    assert just_woke == ("ok", CATCHING_UP)
+    later = pipeline_health(slept, NOW, awake_since=NOW - timedelta(minutes=5))
+    assert later[0] == "error" and "Consumer silent" in later[1]
+
+
+def test_no_fetches_while_awake_is_an_error():
+    s = status(last_message_at=NOW - timedelta(minutes=40))
+    level, msg = pipeline_health(s, NOW, awake_since=NOW - timedelta(hours=3))
+    assert level == "error" and "Airflow" in msg
+    woke = pipeline_health(s, NOW, awake_since=NOW - timedelta(minutes=5))
+    assert woke == ("ok", CATCHING_UP)
+
+
+def test_sources_are_not_blamed_for_hours_without_fetching():
+    rows = [src("yonhap", 10, 11)]
+    assert stale_sources(rows, NOW)  # what used to raise the false alarm
+    asleep = collected_spans([NOW - timedelta(hours=10), NOW - timedelta(minutes=5)])
+    # 85 min noticed x 11/h would be plenty, so use a slower source for "not enough yet"
+    assert stale_sources([src("khan", 10, 3.8)], NOW, asleep) == []
+    awake = collected_spans([NOW - timedelta(minutes=10 * i) for i in range(144)])
+    assert [s.source for s in stale_sources(rows, NOW, awake)] == ["yonhap"]
+
+
+def test_awake_clock_notices_a_jump():
+    clock = AwakeClock(NOW)
+    assert clock.tick(NOW + timedelta(seconds=10)) == NOW
+    woke = NOW + timedelta(hours=1)
+    assert clock.tick(woke) == woke
+    assert clock.tick(woke + timedelta(seconds=10)) == woke

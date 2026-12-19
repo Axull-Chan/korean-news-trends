@@ -29,6 +29,7 @@ LABEL = "com.korean-news-trends.alerts"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
 CONFIRM_CHECKS = 2  # a new status must hold for 2 checks (~2 min): no alert for a blip
+SLEPT_AFTER = timedelta(minutes=3)  # checks run every minute: a longer pause = was asleep
 REMIND_EVERY = timedelta(hours=6)  # while still yellow or red
 BIG_STORY_OUTLETS = 7  # a story this many of the 15 outlets cover...
 BIG_STORY_WITHIN = timedelta(hours=6)  # ...counted only while its first report is this recent
@@ -52,6 +53,7 @@ def fresh_state() -> dict:
         "level": None,  # last announced level; None before the first confirmed check
         "candidate": None,  # level seen on the latest checks, waiting for confirmation
         "seen": 0,  # consecutive checks with the candidate level
+        "checked_at": None,  # last check (ISO), to notice that the computer slept
         "notified_at": None,  # last health notification (ISO), for reminders
         "stories": None,  # article ids of big stories already announced; None = not seeded
     }
@@ -136,7 +138,13 @@ def check(now: datetime | None = None) -> list[Notice]:
         level, message = health["level"], health["message"]
     except OSError as e:
         level, message = "error", f"Can't reach the news API at {API} ({e}). Is Docker running?"
-    notices = decide_health(state, level, message, now)
+        health = {}
+    last_check = state["checked_at"]
+    if last_check and now - datetime.fromisoformat(last_check) > SLEPT_AFTER:
+        state["candidate"], state["seen"] = None, 0  # confirm again: don't judge by old checks
+    state["checked_at"] = now.isoformat()
+    # right after waking up nothing is known yet: neither "down" nor "healthy again"
+    notices = [] if health.get("catching_up") else decide_health(state, level, message, now)
     if level != "error":
         # an unreachable API is already covered by the health check above
         with contextlib.suppress(OSError):

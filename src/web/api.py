@@ -10,6 +10,7 @@ import math
 import os
 import time
 from collections import Counter
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -19,10 +20,18 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
 from db import queries
+from process.coverage import collected_spans, window_coverage
 from process.keywords import extract_keywords
 from process.stories import Story, group_stories
-from process.trend import DEFAULT_MIN_COUNT, DEFAULT_SMOOTHING, rank_trends
-from web.health import newest_backup, pipeline_health, stale_sources
+from process.trend import (
+    DEFAULT_MIN_COUNT,
+    DEFAULT_SMOOTHING,
+    rank_trends,
+    usable_windows,
+    usual_level,
+)
+from web.awake import AwakeClock
+from web.health import CATCHING_UP, newest_backup, pipeline_health, stale_sources
 
 CACHE_SECONDS = 60
 RELATED_MIN_SHARED = 2  # one shared word is not enough: 탄핵 alone links a Philippine impeachment
@@ -89,7 +98,21 @@ def iso(dt: datetime | None) -> str | None:
     return dt.astimezone(UTC).isoformat() if dt else None
 
 
-app = FastAPI(title="Korean News Trends", docs_url="/api/docs", openapi_url="/api/openapi.json")
+awake_clock = AwakeClock()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    awake_clock.start()
+    yield
+
+
+app = FastAPI(
+    lifespan=lifespan,
+    title="Korean News Trends",
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+)
 
 
 @app.get("/api/overview")
@@ -105,13 +128,17 @@ def health() -> dict:
     now = datetime.now(UTC)
     status = queries.pipeline_status()
     freshness = queries.source_freshness()
-    stale = stale_sources(freshness, now)
+    awake_since = awake_clock.tick(now)
+    spans = collected_spans(queries.fetch_times(now - timedelta(days=7)))
+    stale = stale_sources(freshness, now, spans)
     last_backup = newest_backup(BACKUP_DIR, os.getenv("POSTGRES_DB", "news"))
-    level, message = pipeline_health(status, now, stale, last_backup)
+    level, message = pipeline_health(status, now, stale, last_backup, awake_since)
     quiet = sorted(freshness, key=lambda r: r["last_new"])[:3]
     return {
         "level": level,
         "message": message,
+        "catching_up": message == CATCHING_UP,  # too early to judge: the alerts wait
+        "awake_since": iso(awake_since),
         "lag": status["lag"] if status else None,
         "processed": status["processed_total"] if status else None,
         "inserted": status["inserted_total"] if status else None,
@@ -246,8 +273,13 @@ def trends(
 ) -> dict:
     length, n_prev, step, steps = WINDOWS[window]
     counts = queries.window_counts(int(length.total_seconds()), n_prev)
-    history = len({b for buckets in counts.values() for b in buckets if b > 0})
-    ranked = rank_trends(counts, n_prev, smoothing=smoothing, min_count=min_count, limit=limit)
+    now = datetime.now(UTC)
+    # one window further back: a fetch just after a window still covers its end
+    spans = collected_spans(queries.fetch_times(now - length * (n_prev + 2)))
+    coverage = window_coverage(spans, now, length, n_prev)
+    ranked = rank_trends(
+        counts, n_prev, smoothing=smoothing, min_count=min_count, limit=limit, coverage=coverage
+    )
     top = sorted(counts, key=lambda k: (-counts[k].get(0, 0), k))[:limit]
     spark = queries.sparklines(
         sorted({t.keyword for t in ranked} | set(top)), int(step.total_seconds()), steps
@@ -265,14 +297,15 @@ def trends(
     return {
         "window": window,
         "previous_windows": n_prev,
-        "windows_with_data": history,
+        "windows_with_data": len(usable_windows(n_prev, coverage)),
+        "current_coverage": round(coverage[0], 2),
         "spark_step_seconds": int(step.total_seconds()),
         "rising": [item(t.keyword, t.current, t.baseline, t.score) for t in ranked],
         "top": [
             item(
                 k,
                 counts[k].get(0, 0),
-                sum(counts[k].get(i, 0) for i in range(1, n_prev + 1)) / n_prev,
+                usual_level(counts[k], n_prev, coverage),
                 None,
             )
             for k in top

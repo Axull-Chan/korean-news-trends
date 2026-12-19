@@ -1,6 +1,6 @@
 import pytest
 
-from process.trend import rank_trends, trend_score
+from process.trend import rank_trends, trend_score, usual_level
 
 
 def test_normal_level_scores_one():
@@ -74,3 +74,20 @@ def test_rank_trends_orders_by_score_and_drops_rare_words():
 def test_rank_trends_limit():
     counts = {f"k{i}": {0: 5 + i} for i in range(10)}
     assert len(rank_trends(counts, n_previous=3, limit=4)) == 4
+
+
+def test_windows_not_collected_are_skipped():
+    # window 2 was slept through: its 0 says nothing about the usual level
+    assert usual_level({1: 10, 2: 0}, 2, [1.0, 1.0, 0.1]) == pytest.approx(10)
+    assert usual_level({1: 10, 2: 0}, 2) == pytest.approx(5)
+
+
+def test_usual_level_is_scaled_to_the_collected_time():
+    # 6 articles in half a window = 12 per full one; half the current window -> expect 6
+    assert usual_level({1: 6}, 1, [1.0, 0.5]) == pytest.approx(12)
+    assert usual_level({1: 6}, 1, [0.5, 0.5]) == pytest.approx(6)
+
+
+def test_without_a_well_collected_window_all_are_averaged():
+    assert usual_level({1: 2, 2: 4}, 2, [1.0, 0.1, 0.0]) == pytest.approx(3)
+    assert usual_level({0: 5}, 0, [1.0]) == 0

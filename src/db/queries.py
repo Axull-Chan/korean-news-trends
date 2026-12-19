@@ -84,6 +84,14 @@ def window_counts(window_seconds: int, n_previous: int) -> dict[str, dict[int, i
     return dict(out)
 
 
+def fetch_times(since: datetime) -> list[datetime]:
+    """When fetches stored something, to the minute. With 15 outlets practically every run
+    does; a run that finds nothing new is missing here, which RECOVERY easily bridges."""
+    sql = "SELECT DISTINCT date_trunc('minute', fetched_at) FROM articles WHERE fetched_at > %s"
+    with connect() as conn:
+        return [t for (t,) in conn.execute(sql, (since,))]
+
+
 def keyword_hourly(keyword: str, since: datetime) -> list[dict]:
     with connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(KEYWORD_HOURLY, {"kw": keyword, "since": since}).fetchall()

@@ -62,6 +62,10 @@ def client(monkeypatch):
         "window_counts",
         lambda secs, n_prev: {"평택": {0: 3}, "창고": {0: 3, 1: 1}, "날씨": {1: 2}},
     )
+    # fetched every 10 minutes for the last 10 days: no sleep gaps
+    monkeypatch.setattr(
+        q, "fetch_times", lambda since: [NOW - timedelta(minutes=10 * i) for i in range(1440)]
+    )
     monkeypatch.setattr(q, "sparklines", lambda kws, step, n: {k: [0] * (n - 1) + [3] for k in kws})
     monkeypatch.setattr(
         q,
@@ -219,3 +223,21 @@ def test_cache_returns_same_result_until_cleared(monkeypatch):
     f.cache_clear()
     f(2)
     assert calls == [2, 2]
+
+
+def test_trends_skip_windows_that_were_slept_through(client, monkeypatch):
+    # only the current window was collected: no earlier window to compare with
+    recent = [NOW - timedelta(minutes=10 * i) for i in range(130)]
+    monkeypatch.setattr(api.queries, "fetch_times", lambda since: recent)
+    body = client.get("/api/trends?window=24h").json()
+    assert body["windows_with_data"] == 0
+    assert 0.9 < body["current_coverage"] < 1
+
+
+def test_health_right_after_sleep_is_catching_up_not_down(client, monkeypatch):
+    before = NOW - timedelta(hours=8)
+    status = api.queries.pipeline_status() | {"updated_at": before, "last_message_at": before}
+    monkeypatch.setattr(api.queries, "pipeline_status", lambda: status)
+    monkeypatch.setattr(api, "awake_clock", api.AwakeClock(before))  # clock jumps 8 h
+    body = client.get("/api/health").json()
+    assert body["catching_up"] is True and body["level"] == "ok"

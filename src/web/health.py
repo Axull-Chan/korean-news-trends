@@ -4,10 +4,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from process.coverage import Spans, collected_time
+
 # The consumer writes its status at least every 30 s while it is alive
 STALE_AFTER_SECONDS = 120
 # A normal 10-minute Airflow run publishes ~900 items; more than this waiting = falling behind
 BEHIND_LAG = 2000
+# Every 10-minute run sends all feed items to Kafka, new or not. Nothing for this long
+# (while the computer is awake) = two runs missed
+NO_FETCH_AFTER = timedelta(minutes=25)
+CATCHING_UP = "Catching up after sleep or a restart: the next fetch runs within 10 minutes."
 
 
 # A source is "stale" when it has been silent long enough that, at its usual rate, we
@@ -38,16 +44,20 @@ class StaleSource:
     usual_per_hour: float
 
 
-def stale_sources(rows: list[dict], now: datetime) -> list[StaleSource]:
+def stale_sources(rows: list[dict], now: datetime, spans: Spans | None = None) -> list[StaleSource]:
     """Sources whose feed seems to have stopped updating although their tasks succeed.
 
     Each row: source, last_new (last time a NEW article was stored), since (start of the
-    rate window), published (articles published since then).
+    rate window), published (articles published since then). With `spans` (collected time,
+    see process/coverage.py) only silence we could have noticed counts: a source cannot
+    be blamed for the hours when nothing was fetched.
     """
     out = []
     for r in rows:
         history = now - r["since"]
         silence = now - r["last_new"]
+        if spans is not None:
+            silence = collected_time(spans, r["last_new"], now)
         if history < STALE_MIN_HISTORY or silence < STALE_MIN_SILENCE:
             continue
         per_hour = r["published"] / (history.total_seconds() / 3600)
@@ -61,13 +71,29 @@ def pipeline_health(
     now: datetime,
     stale: list[StaleSource] = (),
     last_backup: datetime | None = None,
+    awake_since: datetime | None = None,
 ) -> tuple[str, str]:
-    """Return (level, message); level is "ok", "warning" or "error"."""
+    """Return (level, message); level is "ok", "warning" or "error".
+
+    Silence only counts from `awake_since` on (None = always awake), so waking up is not
+    reported as a failure, but a consumer or Airflow that stays silent afterwards is.
+    """
     if status is None:
         return "warning", "The Kafka consumer has not reported yet."
-    age = (now - status["updated_at"]).total_seconds()
-    if age > STALE_AFTER_SECONDS:
-        return "error", f"Consumer silent for {age / 60:.0f} min: is it running?"
+    awake = now - awake_since if awake_since else timedelta.max
+    stale_after = timedelta(seconds=STALE_AFTER_SECONDS)
+    silent = now - status["updated_at"]
+    if silent > stale_after:
+        if awake <= stale_after:
+            return "ok", CATCHING_UP
+        minutes = silent.total_seconds() / 60
+        return "error", f"Consumer silent for {minutes:.0f} min: is it running?"
+    last_batch = status.get("last_message_at")
+    if last_batch and now - last_batch > NO_FETCH_AFTER:
+        if awake <= NO_FETCH_AFTER:
+            return "ok", CATCHING_UP
+        minutes = (now - last_batch).total_seconds() / 60
+        return "error", f"Nothing fetched for {minutes:.0f} min: is Airflow running?"
     lag = status["lag"]
     if lag is not None and lag > BEHIND_LAG:
         return "warning", f"Consumer is behind: {lag:,} messages waiting in Kafka."

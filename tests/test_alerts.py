@@ -106,3 +106,20 @@ def test_notification_text_is_passed_as_arguments(monkeypatch):
     (args,) = calls
     assert args[-2:] == ['a" & do shell script "x', "b"]  # never pasted into the script
     assert "do shell script" not in args[2]
+
+
+def test_waking_up_is_silent_and_starts_confirmation_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(check, "STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(check, "notify", lambda n: None)
+    health = {"level": "ok", "message": "fine"}
+    monkeypatch.setattr(check, "fetch", lambda p: health if "health" in p else {"stories": []})
+    for i in range(2):
+        check.check(NOW + i * MIN)
+    health |= {"level": "error", "message": "silent"}
+    assert check.check(NOW + 2 * MIN) == []  # one bad check, then the computer sleeps
+    woke = NOW + timedelta(hours=2)
+    assert check.check(woke) == []  # not counted as the second bad check in a row
+    health |= {"level": "ok", "catching_up": True}
+    assert check.check(woke + MIN) == []
+    health |= {"level": "error", "catching_up": False}
+    assert len(check.check(woke + 2 * MIN)) == 1  # still down after waking up: a real problem
