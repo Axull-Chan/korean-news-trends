@@ -295,6 +295,10 @@ make consume        # run the consumer on your machine (stop the container first
 make web            # news UI + API on your machine (http://localhost:8000)
 ```
 
+GitHub runs the linter, the unit tests and the end-to-end test (with its own throwaway
+Kafka and Postgres) on every push and pull request: `.github/workflows/tests.yml`,
+results in the repository's Actions tab.
+
 Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, producer, consumer),
 `src/process` (cleaning, keywords, trend score), `src/db` (schema, writes, read queries),
 `src/web` (JSON API, front end, pipeline health rules), `src/alerts` (macOS notifications), `dags/news_ingest.py`, schema in `sql/001_schema.sql`.

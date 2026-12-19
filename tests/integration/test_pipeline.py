@@ -6,6 +6,7 @@ Uses its own throwaway topics, consumer group and URLs under https://integration
 and deletes everything it created afterwards, so it never touches real news data.
 """
 
+import os
 import threading
 import time
 import uuid
@@ -38,6 +39,8 @@ def stack():
         admin.list_topics(timeout=5)
         connect().close()
     except Exception as exc:
+        if os.getenv("CI"):  # on GitHub a skipped test would look like a pass
+            pytest.fail(f"stack not running ({exc})")
         pytest.skip(f"stack not running ({exc}); start it with `docker compose up -d`")
     for f in admin.create_topics([NewTopic(TOPIC, 2, 1), NewTopic(DLQ, 1, 1)]).values():
         f.result()

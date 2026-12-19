@@ -1,0 +1,54 @@
+# Runs on every push and pull request. Results: the repository's Actions tab.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:  # "Run workflow" button
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the run it replaces
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Lint and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a commit: a tag could be moved to different code later
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.16"  # same as the Dockerfile
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: node --check src/web/static/app.js
+      - run: uv run pytest -q
+
+  integration:
+    name: End to end (Kafka + Postgres)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.16"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make init  # .env with random passwords, only for this run
+      - run: docker compose up -d --wait postgres kafka
+      - run: make integration
+      - if: failure()
+        run: docker compose logs --tail=100 postgres kafka
