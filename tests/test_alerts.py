@@ -123,3 +123,41 @@ def test_waking_up_is_silent_and_starts_confirmation_again(tmp_path, monkeypatch
     assert check.check(woke + MIN) == []
     health |= {"level": "error", "catching_up": False}
     assert len(check.check(woke + 2 * MIN)) == 1  # still down after waking up: a real problem
+
+
+NIGHT = datetime(2026, 12, 17, 17, 0, tzinfo=UTC)  # 02:00 KST
+MORNING = datetime(2026, 12, 17, 22, 0, tzinfo=UTC)  # 07:00 KST
+
+
+def big(title, first, ids, outlets=8):
+    return story(NOW - first, outlets, ids, title)
+
+
+def test_big_stories_at_night_become_one_morning_summary():
+    state = fresh_state() | {"stories": []}
+    a, b = big("A", NIGHT, [1, 2]), big("B", NIGHT, [3, 4], outlets=12)
+    assert check.decide_night(state, [a], NIGHT + MIN, NIGHT, False) == []
+    assert check.decide_night(state, [a, b], NIGHT + 2 * MIN, NIGHT + MIN, False) == []
+    assert check.decide_night(state, [a, b], MORNING - MIN, MORNING - 2 * MIN, False) == []
+    (n,) = check.decide_night(state, [a, b], MORNING, MORNING - MIN, False)
+    assert n.title == "📰 2 big stories overnight"
+    assert n.message.startswith("B (12 outlets)")
+    assert check.decide_night(state, [a, b], MORNING + MIN, MORNING, False) == []
+    c = big("C", MORNING, [5, 6])  # daytime again: announced at once
+    (n,) = check.decide_night(state, [a, b, c], MORNING + 2 * MIN, MORNING + MIN, False)
+    assert n.title == "📰 Big story: 8 outlets"
+
+
+def test_night_slept_through_is_summarised_after_the_first_fetch():
+    state = fresh_state() | {"stories": []}
+    woke, slept = MORNING + timedelta(hours=2), NIGHT - timedelta(hours=3)
+    assert check.decide_night(state, [], woke, slept, True) == []  # still catching up
+    a = big("A", NIGHT, [1, 2])  # first report 7 h ago: too old on a normal day
+    (n,) = check.decide_night(state, [a], woke + 5 * MIN, woke + 4 * MIN, False)
+    assert n == check.Notice("📰 Overnight: 8 outlets", "A")
+
+
+def test_quiet_night_sends_nothing():
+    state = fresh_state() | {"stories": []}
+    assert check.decide_night(state, [], MORNING, MORNING - MIN, False) == []
+    assert state["night"] is False

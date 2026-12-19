@@ -121,7 +121,7 @@ publisher's side while every Airflow task stays green.
 **When the computer sleeps**, everything pauses. The web service notices the jump in time
 (`src/web/awake.py`) and only counts silence from the moment it woke up: the status shows
 "Catching up" until the next fetch, and a consumer or Airflow that stays silent afterwards
-still turns it red. Outlets are only blamed for silence during time that was collected. A
+still turns it red. Outlets are only blamed for silence during time that was collected, and not for 00:00-06:00 KST, when little is published. A
 fetch also recovers roughly the 90 minutes before it, because feeds list recent items, so
 hourly wake-ups lose little; **articles from longer sleeps are lost** (`src/process/coverage.py`).
 
@@ -133,6 +133,10 @@ login, and posts a notification when:
 - the news API can't be reached (Docker not running);
 - a **big story** breaks: 7+ of the 15 outlets within 6 h of the first report (about 1–2 a
   day).
+
+Big stories between midnight and 07:00 KST are held and sent as one summary at 07:00 (or at
+the first fetch after the computer wakes up later). Pipeline problems are sent at any hour.
+To change the hours, edit `QUIET_UNTIL` in `src/alerts/check.py`.
 
 A status must hold for two checks in a row, so a brief blip (the consumer catching up
 after a batch) doesn't alert. The checker (`src/alerts/check.py`) is a small
@@ -315,5 +319,6 @@ Code: `src/ingest` (feeds, fetching, CLI), `src/stream` (Kafka messages, produce
   the Mac; Time Machine or copying `./backups` elsewhere covers that.
 - **RSS gives only recent items**: there is no history from before the first run.
 - **The stale-feed warning is coarse**: it uses each source's average rate over up to 7 days,
-  not time of day, so slow sources can trigger it during night-time lulls, and a short stall
+  not time of day beyond leaving out 00:00-06:00 KST, so slow sources can still trigger it in
+  the late evening, and a short stall
   (under ~1.5–5 h depending on the source) goes unnoticed.

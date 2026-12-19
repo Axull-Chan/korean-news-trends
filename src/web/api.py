@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 
 from db import queries
-from process.coverage import collected_spans, window_coverage
+from process.coverage import collected_spans, window_coverage, without_nights
 from process.keywords import extract_keywords
 from process.stories import Story, group_stories
 from process.trend import (
@@ -130,7 +130,7 @@ def health() -> dict:
     freshness = queries.source_freshness()
     awake_since = awake_clock.tick(now)
     spans = collected_spans(queries.fetch_times(now - timedelta(days=7)))
-    stale = stale_sources(freshness, now, spans)
+    stale = stale_sources(freshness, now, without_nights(spans))
     last_backup = newest_backup(BACKUP_DIR, os.getenv("POSTGRES_DB", "news"))
     level, message = pipeline_health(status, now, stale, last_backup, awake_since)
     quiet = sorted(freshness, key=lambda r: r["last_new"])[:3]

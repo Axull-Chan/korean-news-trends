@@ -21,6 +21,7 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 API = os.getenv("NEWS_API", "http://localhost:8000")
 ROOT = Path(__file__).resolve().parents[2]  # the project folder
@@ -33,6 +34,8 @@ SLEPT_AFTER = timedelta(minutes=3)  # checks run every minute: a longer pause = 
 REMIND_EVERY = timedelta(hours=6)  # while still yellow or red
 BIG_STORY_OUTLETS = 7  # a story this many of the 15 outlets cover...
 BIG_STORY_WITHIN = timedelta(hours=6)  # ...counted only while its first report is this recent
+KST = ZoneInfo("Asia/Seoul")
+QUIET_UNTIL = timedelta(hours=7)  # big stories from 00:00 KST on wait for one summary then
 REMEMBER_STORIES = 50
 
 TITLES = {
@@ -55,6 +58,8 @@ def fresh_state() -> dict:
         "seen": 0,  # consecutive checks with the candidate level
         "checked_at": None,  # last check (ISO), to notice that the computer slept
         "notified_at": None,  # last health notification (ISO), for reminders
+        "night": False,  # an overnight summary is still to be sent
+        "held": [],  # big stories waiting for it
         "stories": None,  # article ids of big stories already announced; None = not seeded
     }
 
@@ -85,13 +90,60 @@ def decide_health(state: dict, level: str, message: str, now: datetime) -> list[
     return [Notice(TITLES[level], message)]
 
 
-def decide_stories(state: dict, stories: list[dict], now: datetime) -> list[Notice]:
-    """Announce each big, fresh story once. The first run only remembers what is there."""
+def last_midnight(now: datetime) -> datetime:
+    return now.astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def overnight_summary(held: list[dict]) -> list[Notice]:
+    if not held:
+        return []
+    held = sorted(held, key=lambda s: -s["outlets"])
+    if len(held) == 1:
+        return [Notice(f"📰 Overnight: {held[0]['outlets']} outlets", held[0]["title"])]
+    lines = [f"{s['title']} ({s['outlets']} outlets)" for s in held[:3]]
+    if len(held) > 3:
+        lines.append(f"and {len(held) - 3} more")
+    return [Notice(f"📰 {len(held)} big stories overnight", "\n".join(lines))]
+
+
+def decide_night(
+    state: dict, stories: list[dict], now: datetime, last_check: datetime | None, wait: bool
+) -> list[Notice]:
+    """decide_stories(), but quiet at night: hold the stories, then send one summary.
+
+    The summary also covers a night the computer slept through, and waits (`wait`) until
+    the first fetch after waking up.
+    """
+    morning = last_midnight(now) + QUIET_UNTIL
+    if now < morning or (last_check and last_check < morning):
+        state["night"] = True
+    if not state["night"]:
+        return decide_stories(state, stories, now)
+    # reach back to midnight, so nothing from the night is too old by the time we look
+    within = max(BIG_STORY_WITHIN, now - last_midnight(now))
+    decide_stories(state, stories, now, within=within, hold=True)
+    if now < morning or wait:
+        return []
+    held, state["held"], state["night"] = state["held"], [], False
+    return overnight_summary(held)
+
+
+def decide_stories(
+    state: dict,
+    stories: list[dict],
+    now: datetime,
+    within: timedelta = BIG_STORY_WITHIN,
+    hold: bool = False,
+) -> list[Notice]:
+    """Announce each big, fresh story once, or with `hold` keep it in state["held"].
+
+    The first run only remembers what is there.
+    """
     big = [
         s
         for s in stories
         if len(s["sources"]) >= BIG_STORY_OUTLETS
-        and now - datetime.fromisoformat(s["first"]) <= BIG_STORY_WITHIN
+        and now - datetime.fromisoformat(s["first"]) <= within
     ]
     seeding = state["stories"] is None
     known = [set(ids) for ids in state["stories"] or []]
@@ -101,7 +153,9 @@ def decide_stories(state: dict, stories: list[dict], now: datetime) -> list[Noti
         if any(ids & k for k in known):
             continue  # the same story, maybe grown or regrouped since
         known.append(ids)
-        if not seeding:
+        if hold and not seeding:
+            state["held"].append({"title": s["title"], "outlets": len(s["sources"])})
+        elif not seeding:
             minutes = (now - datetime.fromisoformat(s["first"])).total_seconds() / 60
             notices.append(
                 Notice(
@@ -139,8 +193,8 @@ def check(now: datetime | None = None) -> list[Notice]:
     except OSError as e:
         level, message = "error", f"Can't reach the news API at {API} ({e}). Is Docker running?"
         health = {}
-    last_check = state["checked_at"]
-    if last_check and now - datetime.fromisoformat(last_check) > SLEPT_AFTER:
+    last_check = datetime.fromisoformat(state["checked_at"]) if state["checked_at"] else None
+    if last_check and now - last_check > SLEPT_AFTER:
         state["candidate"], state["seen"] = None, 0  # confirm again: don't judge by old checks
     state["checked_at"] = now.isoformat()
     # right after waking up nothing is known yet: neither "down" nor "healthy again"
@@ -148,9 +202,9 @@ def check(now: datetime | None = None) -> list[Notice]:
     if level != "error":
         # an unreachable API is already covered by the health check above
         with contextlib.suppress(OSError):
-            notices += decide_stories(
-                state, fetch("/api/stories?window=24h&limit=20")["stories"], now
-            )
+            stories = fetch("/api/stories?window=24h&limit=20")["stories"]
+            wait = health.get("catching_up", False)
+            notices += decide_night(state, stories, now, last_check, wait)
     STATE_FILE.parent.mkdir(exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, indent=1))
     for n in notices:

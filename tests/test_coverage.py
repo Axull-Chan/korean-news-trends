@@ -4,7 +4,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from process.coverage import RECOVERY, collected_spans, collected_time, window_coverage
+from process.coverage import (
+    RECOVERY,
+    collected_spans,
+    collected_time,
+    window_coverage,
+    without_nights,
+)
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 H = timedelta(hours=1)
@@ -28,3 +34,12 @@ def test_window_coverage_newest_first():
 
 def test_no_fetches_at_all():
     assert window_coverage([], NOW, H, 1) == [0, 0]
+
+
+def test_nights_are_cut_out():
+    # NOW = 21:00 KST; two full days back contain two nights of 6 h
+    spans = without_nights([(NOW - 48 * H, NOW)])
+    assert collected_time(spans, NOW - 48 * H, NOW) == 36 * H
+    night = NOW + 4 * H  # 01:00 KST
+    assert without_nights([(night, night + 4 * H)]) == []
+    assert without_nights([(night, night + 6 * H)]) == [(night + 5 * H, night + 6 * H)]

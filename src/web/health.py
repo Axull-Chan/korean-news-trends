@@ -18,8 +18,8 @@ CATCHING_UP = "Catching up after sleep or a restart: the next fetch runs within 
 
 # A source is "stale" when it has been silent long enough that, at its usual rate, we
 # would have expected this many new articles. At 6 the chance that a healthy source is
-# this quiet by pure chance is about 0.25 % (Poisson). Night-time lulls can still trigger
-# it for slow sources, which is why it is only a warning.
+# this quiet by pure chance is about 0.25 % (Poisson). Nights are not counted (see
+# without_nights), but other lulls can trigger it, which is why it is only a warning.
 STALE_EXPECTED_ARTICLES = 6
 STALE_MIN_SILENCE = timedelta(minutes=30)  # never flag fast sources after a single empty run
 STALE_MIN_HISTORY = timedelta(hours=6)  # need some history to know the usual rate
@@ -50,7 +50,8 @@ def stale_sources(rows: list[dict], now: datetime, spans: Spans | None = None) -
     Each row: source, last_new (last time a NEW article was stored), since (start of the
     rate window), published (articles published since then). With `spans` (collected time,
     see process/coverage.py) only silence we could have noticed counts: a source cannot
-    be blamed for the hours when nothing was fetched.
+    be blamed for the hours when nothing was fetched, nor (the API cuts them out of the
+    spans) for nights. The reported silence is this counted time, not the clock time.
     """
     out = []
     for r in rows:

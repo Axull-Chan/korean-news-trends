@@ -9,8 +9,12 @@ a fetch followed within RECOVERY; hourly wake-ups lose nothing, long sleeps do.
 
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 RECOVERY = timedelta(minutes=90)
+
+KST = ZoneInfo("Asia/Seoul")
+NIGHT_ENDS = timedelta(hours=6)  # 00:00-06:00 KST: outlets publish very little
 
 Spans = list[tuple[datetime, datetime]]
 
@@ -33,6 +37,20 @@ def collected_time(spans: Spans, start: datetime, end: datetime) -> timedelta:
     for a, b in spans:
         total += max(timedelta(), min(b, end) - max(a, start))
     return total
+
+
+def without_nights(spans: Spans) -> Spans:
+    """The same stretches with 00:00-06:00 KST cut out."""
+    out: Spans = []
+    for start, end in spans:
+        midnight = start.astimezone(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+        while midnight < end:  # one day at a time; KST has no daylight saving
+            a = max(start, midnight + NIGHT_ENDS)
+            midnight += timedelta(days=1)
+            b = min(end, midnight)
+            if a < b:
+                out.append((a, b))
+    return out
 
 
 def window_coverage(spans: Spans, now: datetime, length: timedelta, n_previous: int) -> list[float]:
